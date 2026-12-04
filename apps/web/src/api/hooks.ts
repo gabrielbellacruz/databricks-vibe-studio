@@ -205,3 +205,19 @@ export function useUpdateArea(areaId: string) {
     },
   });
 }
+
+/** DELETE /areas/{id} (só admin da plataforma; 409 area_not_empty se houver projetos não arquivados). */
+export function useDeleteArea(areaId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await api.DELETE("/areas/{areaId}", { params: { path: { areaId } } });
+      unwrap(res);
+    },
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: qk.area(areaId) });
+      qc.invalidateQueries({ queryKey: qk.areas });
+      qc.invalidateQueries({ queryKey: qk.me });
+    },
+  });
+}

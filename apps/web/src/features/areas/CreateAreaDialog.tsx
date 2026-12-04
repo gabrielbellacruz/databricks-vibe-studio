@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Save, Settings } from "lucide-react";
-import { useConfig, useCreateArea, useUpdateArea, type AreaUpdate } from "@/api/hooks";
+import { useConfig, useCreateArea, useMe, useUpdateArea, type AreaUpdate } from "@/api/hooks";
+import { DeleteAreaZone } from "./DeleteAreaZone";
 import type { Area } from "@/api/types";
 import { ApiError, errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
@@ -126,6 +127,7 @@ function AreaFormDialog({ area }: { area?: Area }) {
   const [stagingWh, setStagingWh] = useState("");
   const [prodWh, setProdWh] = useState("");
   const config = useConfig();
+  const me = useMe();
   const platformHost = config.data?.workspaceHost;
   const [techTeam, setTechTeam] = useState("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -416,6 +418,7 @@ function AreaFormDialog({ area }: { area?: Area }) {
           </fieldset>
           {mutation.error ? <Alert variant="error" title={errorMessage(mutation.error).title}>{errorMessage(mutation.error).detail}</Alert> : null}
           {patchError ? <Alert variant="error" title={patchError} /> : null}
+          {editing && area && me.data?.isPlatformAdmin && !created ? <DeleteAreaZone area={area} onDeleted={() => setOpen(false)} /> : null}
           <DialogFooter>
             {created ? (
               <Button

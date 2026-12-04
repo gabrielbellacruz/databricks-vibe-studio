@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderApp } from "@/test/utils";
 import { resetMock } from "@/mocks/server";
@@ -142,4 +142,36 @@ test("Configurações da área: só para admin", async () => {
   renderApp("/areas/area-financeiro");
   await screen.findByRole("heading", { name: "Financeiro" });
   expect(screen.queryByRole("button", { name: /Configurações da área/ })).not.toBeInTheDocument();
+});
+
+test("Zona de perigo: excluir exige digitar o identificador; área com projetos dá 409", async () => {
+  const user = userEvent.setup();
+  renderApp("/areas/area-comercial");
+  await user.click(await screen.findByRole("button", { name: /Configurações da área/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Configurações da área" });
+  await user.click(within(dialog).getByText("Zona de perigo"));
+  const del = within(dialog).getByRole("button", { name: /Excluir área/ });
+  expect(del).toBeDisabled();
+  await user.type(within(dialog).getByLabelText(/digite o identificador/), "comercial");
+  await user.click(del);
+  expect(await within(dialog).findByText("A área ainda tem projetos ativos")).toBeInTheDocument();
+});
+
+test("Zona de perigo: área vazia é excluída e volta ao início", async () => {
+  const user = userEvent.setup();
+  renderApp("/");
+  // cria uma área vazia
+  await user.click(await screen.findByRole("button", { name: /Nova área/ }));
+  const d1 = await screen.findByRole("dialog");
+  await user.type(within(d1).getByLabelText("Nome da área"), "Temporária");
+  await user.type(within(d1).getByLabelText("Organização no GitHub"), "empresa-tmp");
+  await user.click(within(d1).getByRole("button", { name: /Criar área/ }));
+  await screen.findByRole("heading", { name: "Temporária" });
+  await user.click(await screen.findByRole("button", { name: /Configurações da área/ }));
+  const d2 = await screen.findByRole("dialog", { name: "Configurações da área" });
+  await user.click(within(d2).getByText("Zona de perigo"));
+  await user.type(within(d2).getByLabelText(/digite o identificador/), "temporaria");
+  await user.click(within(d2).getByRole("button", { name: /Excluir área/ }));
+  expect(await screen.findByRole("heading", { name: /O que vamos construir hoje/ })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Abrir área Temporária" })).not.toBeInTheDocument());
 });

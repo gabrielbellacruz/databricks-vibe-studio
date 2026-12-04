@@ -9,7 +9,7 @@ from vibe_studio.api.deps import DB, User
 from vibe_studio.api.schemas import AreaCreate, AreaMembersIn, AreaUpdate
 from vibe_studio.api.serializers import area_out, member_out
 from vibe_studio.auth import CurrentUser
-from vibe_studio.databricks.preflight import check_area_hosts, check_area_warehouses
+from vibe_studio.databricks.preflight import check_area_hosts, check_area_warehouses, check_warehouses_exist
 from vibe_studio.db.models import Area, AreaMember, Project
 from vibe_studio.db.types import utcnow
 from vibe_studio.errors import ApiError, conflict, validation_error
@@ -38,6 +38,9 @@ def create_area(body: AreaCreate, user: CurrentUser = User, db: Session = DB) ->
     warnings = check_area_hosts(body.staging_workspace_host, body.prod_workspace_host)
     check_area_warehouses(body.staging_workspace_host, body.staging_warehouse_id, body.prod_workspace_host,
                           body.prod_warehouse_id)
+    warnings += check_warehouses_exist([("defaultWarehouseId", None, body.default_warehouse_id),
+                                        ("stagingWarehouseId", body.staging_workspace_host, body.staging_warehouse_id),
+                                        ("prodWarehouseId", body.prod_workspace_host, body.prod_warehouse_id)])
     a = Area(name=body.name, slug=body.slug, description=body.description, github_owner=body.github_owner,
              default_catalog=body.default_catalog, default_schema=body.default_schema,
              default_warehouse_id=body.default_warehouse_id, staging_workspace_host=body.staging_workspace_host,
@@ -73,6 +76,10 @@ def update_area(areaId: str, body: AreaUpdate, user: CurrentUser = User, db: Ses
                               data.get("staging_warehouse_id", a.staging_warehouse_id),
                               data.get("prod_workspace_host", a.prod_workspace_host),
                               data.get("prod_warehouse_id", a.prod_warehouse_id))
+    wh_warnings = check_warehouses_exist([(f, data.get(h, getattr(a, h)) if h else None, data[k]) for f, h, k in (
+        ("defaultWarehouseId", None, "default_warehouse_id"),
+        ("stagingWarehouseId", "staging_workspace_host", "staging_warehouse_id"),
+        ("prodWarehouseId", "prod_workspace_host", "prod_warehouse_id")) if data.get(k)])
     warnings: list[dict[str, str]] = []
     if "staging_workspace_host" in data or "prod_workspace_host" in data:
         warnings = check_area_hosts(data.get("staging_workspace_host", a.staging_workspace_host),
@@ -90,6 +97,7 @@ def update_area(areaId: str, body: AreaUpdate, user: CurrentUser = User, db: Ses
             p.protection_version = 0
     db.commit()
     out = area_out(db, a, roles)
+    warnings += wh_warnings
     if warnings:
         out["warnings"] = warnings
     return out

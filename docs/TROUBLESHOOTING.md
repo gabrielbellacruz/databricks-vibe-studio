@@ -38,7 +38,7 @@ projeto, "Detalhes técnicos" traz o repositório, os PRs e os links das execuç
 
 | Mensagem | Causa | O que fazer |
 |---|---|---|
-| Botão "Criar área" não aparece | Usuário fora de `VS_PLATFORM_ADMINS` | Inclua o e-mail e reimplante |
+| Botão "Nova área" não aparece | Usuário fora de `VS_PLATFORM_ADMINS` | Inclua o e-mail e reimplante |
 | Erro no campo "Time de revisão técnica" ao criar a área | Dono GitHub é organização e não há time na área nem `VS_TECH_REVIEW_TEAM` | Informe o time (`@org/time`) |
 | Erro no campo "Workspace de teste"/"Workspace oficial" | Endereço fora do formato `https://<nome>.cloud.databricks.com` (ou `.us`), ou workspace que não respondeu à checagem (até 20 s) | Corrija o endereço. Copie da barra do navegador do workspace, sem caminho |
 | Erro no campo do workspace ao salvar a área | Endereço **mal formado** (fora de `https://<nome>.cloud.databricks.com` ou `.us`) ou workspace **inexistente**: recusado na hora | Corrija o endereço com a TI |
@@ -78,6 +78,7 @@ projeto, "Detalhes técnicos" traz o repositório, os PRs e os links das execuç
 | "Falha ao instalar no ambiente de teste" + "A TI ainda não liberou a credencial de publicação deste app" | O `deploy-staging` falhou sem credencial (`VS_ERR_DEPLOY_CREDENTIAL`) | A TI roda o script. A plataforma tenta de novo sozinha, ou use **"Tentar instalar no teste de novo"** |
 | `403 ... user token passthrough feature is not enabled` (log do Actions) | `enable_obo_user_apps` desligado no workspace de staging ou prod | Habilite, aguarde cerca de **5 minutos** e use "Tentar instalar no teste de novo" (ou "Tentar publicar de novo") |
 | `This API is disabled for users without ... entitlements` (log do Actions) | SP do pool sem `workspace_access`/`databricks_sql_access` no workspace | Aplique o `infra/terraform` ou conceda os entitlements |
+| Deploy de teste ou oficial falha com warehouse não encontrado | ID de warehouse da área inexistente ou de outro workspace | Corrija o warehouse da área. A plataforma reaplica nos projetos ativos em cerca de 30 s. Depois use "Tentar instalar no teste de novo" ou "Tentar publicar de novo" |
 | Erro de permissão no warehouse durante o deploy | SP do pool sem `CAN_USE` no warehouse do ambiente | Conceda `CAN_USE` ([passo 7](INSTALACAO.md#7-criar-o-pool-de-service-principals-de-deploy-admin-da-conta)) |
 | Deploy recusa: nome do app diferente de `VS_APP_NAME` | Bundle alterado para outro nome de app (proteção anti-sobrescrita) | Reverta `databricks.yml`. O nome do app é fixo por projeto |
 | "Quem enviou esta versão não pode aprová-la" (`segregation_of_duties`) | Segregação de funções | Outra pessoa com "Aprova (negócio)" aprova. Exceção: admin da área, com justificativa |
@@ -106,6 +107,7 @@ Situação na versão 1.0 (dezembro de 2026).
 | # | Problema | Contorno |
 |---|---|---|
 | UX-1 | `promotion-source` aparece vermelho no PR `feature → release` em alguns casos | Ignore: não bloqueia esse PR |
+| Residual (baixo) | Um ID de warehouse inexistente informado na área é aceito; o erro só aparece no deploy daquele ambiente | Confira o ID com `databricks warehouses get <id> -p <perfil-do-ambiente>` antes de salvar a área |
 
 ### Limitações e itens não validados na v1
 
@@ -119,6 +121,5 @@ Situação na versão 1.0 (dezembro de 2026).
 | Instalação em contêiner (AWS) | Dockerfile e documentação existem, mas a imagem **não foi construída nem testada** ([INSTALACAO-AWS.md](INSTALACAO-AWS.md)) |
 | Prévia dentro da página | Pode ser bloqueada pelo navegador. Sempre há "Abrir em nova aba" |
 | Tempo de publicação | Do envio para revisão até o ar: cerca de 20 minutos de automação (staging ~6 min, prod ~7 min), sem contar o tempo das pessoas |
-| Edição da área pela interface | Ainda não há tela para editar uma área depois de criada. Use a API ([GUIA-DA-TI.md](GUIA-DA-TI.md#apêndice-editar-uma-área-pela-api)) |
 | Webhooks do GitHub | Não usados. A plataforma consulta o GitHub a cada `VS_SYNC_INTERVAL_SECONDS` |
 | Provedores e nuvens | Só GitHub e Databricks na AWS |

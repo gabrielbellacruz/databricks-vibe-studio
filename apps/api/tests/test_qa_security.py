@@ -240,3 +240,26 @@ def test_actions_outside_state_are_rejected(api, project):
     assert api.as_(ADMIN).post(f"/api/projects/{pid}/promote/retry").status_code in (403, 409)
     assert api.as_(MAKER).post(f"/api/projects/{pid}/retry-setup").status_code == 409
 
+
+
+# --- DELETE /areas: só admin da plataforma; não vaza existência; soft delete -------------------------
+
+def test_delete_area_rules(api, project):
+    aid = project["areaId"]
+    ghost = "01a00000-0000-7000-8000-00000000dead"
+    for who in (MAKER, REVIEWER, APPROVER, OUTSIDER):
+        assert api.as_(who).delete(f"/api/areas/{aid}").status_code == 403, who
+        assert api.as_(who).delete(f"/api/areas/{ghost}").status_code == 403, who  # mesmo código: não vaza existência
+    r = api.as_(ADMIN).delete(f"/api/areas/{aid}")
+    assert r.status_code == 409 and r.json()["code"] == "area_not_empty"
+    assert api.as_(MAKER).get(f"/api/projects/{project['id']}").status_code == 200  # nada mudou
+    r = api.as_(ADMIN).post("/api/areas", json={"name": "Vazia", "slug": "vazia", "githubOwner": "acme"})
+    empty = r.json()["id"]
+    assert api.as_(ADMIN).delete(f"/api/areas/{empty}").status_code == 204
+    assert api.as_(ADMIN).get(f"/api/areas/{empty}").status_code == 404
+    assert api.as_(ADMIN).delete(f"/api/areas/{empty}").status_code == 404
+    assert empty not in api.as_(ADMIN).get("/api/me").text
+    assert api.as_(ADMIN).post("/api/areas", json={"name": "Vazia 2", "slug": "vazia", "githubOwner": "acme"}
+                               ).status_code == 409  # slug reservado
+    r = api.as_(ADMIN).post("/api/projects", json={"areaId": empty, "name": "Novo"})
+    assert r.status_code == 422

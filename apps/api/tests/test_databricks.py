@@ -491,3 +491,32 @@ def test_client_for_host_builds_config_with_timeouts(monkeypatch):
 
     real = importlib.reload(databricks.sdk.config).Config
     assert {"http_timeout_seconds", "retry_timeout_seconds"} <= set(vars(real)) | set(real.__init__.__code__.co_varnames)
+
+
+
+def test_area_rejects_nonexistent_warehouse(api, area, fake, monkeypatch):
+    from databricks.sdk.errors import NotFound
+
+    def wh_get(id):
+        if id == "0000000000000001":
+            raise NotFound("warehouse not found")
+        return NS(id=id)
+
+    fake.warehouses.get = wh_get
+    monkeypatch.setattr(get_settings(), "simulate_integrations", False)
+    r = api.patch(f"/api/areas/{area['id']}", json={"defaultWarehouseId": "0000000000000001"})
+    assert r.status_code == 422 and r.json()["errors"][0]["field"] == "defaultWarehouseId"
+    assert "Não encontramos esse SQL warehouse" in r.json()["errors"][0]["message"]
+    assert api.patch(f"/api/areas/{area['id']}", json={"defaultWarehouseId": "wh-sls"}).status_code == 200
+
+    def boom(id):
+        raise PermissionError("sem acesso")
+
+    fake.warehouses.get = boom  # não verificável → aceita com aviso warehouse_unverified
+    r = api.patch(f"/api/areas/{area['id']}", json={"defaultWarehouseId": "wh-qualquer"})
+    assert r.status_code == 200
+    assert r.json()["warnings"] == [{"code": "warehouse_unverified", "field": "defaultWarehouseId",
+                                     "message": r.json()["warnings"][0]["message"]}]
+    assert r.json()["warnings"][0]["message"].startswith("Não conseguimos verificar esse SQL warehouse")
+    fake.warehouses.get = wh_get
+    assert "warnings" not in api.patch(f"/api/areas/{area['id']}", json={"defaultWarehouseId": "wh-sls"}).json()

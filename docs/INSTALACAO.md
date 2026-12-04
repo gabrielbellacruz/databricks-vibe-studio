@@ -197,7 +197,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/config"   # authMode=databri
 ```
 
 Abra a URL no navegador com um usuário de `VS_PLATFORM_ADMINS`. A tela inicial deve oferecer
-**"Criar área"**. Se algo falhar, veja [TROUBLESHOOTING.md](TROUBLESHOOTING.md#instalação).
+**"Nova área"**. Se algo falhar, veja [TROUBLESHOOTING.md](TROUBLESHOOTING.md#instalação).
 
 ## 11. Primeira área e primeiro projeto
 

@@ -146,6 +146,11 @@ sem caminho (a barra final é opcional). A URL de um app (`…databricksapps.com
 mas só quando o dono é um **usuário**. Para **organização**, um dos dois primeiros é obrigatório (a tela
 recusa com erro no campo).
 
+Para editar depois, quem administra a área usa **"Configurações da área"** na página da área (o
+identificador não muda). Mudanças de host ou warehouse valem também para os projetos ativos, em cerca de
+30 s. Quem está em `VS_PLATFORM_ADMINS` remove uma área sem projetos ativos em "Zona de perigo", na
+mesma tela.
+
 Papéis por área (`maker`, `tech_reviewer`, `business_approver`, `admin`): veja
 [GUIA-DA-TI.md](GUIA-DA-TI.md#pessoas-e-papéis-da-área).
 

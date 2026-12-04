@@ -586,6 +586,15 @@ route("POST", "/areas", ({ body }) => {
     .map((field) => ({ code: "host_unverified", field, message: "Não conseguimos verificar esse endereço a partir da plataforma." }));
   return json(201, { ...a, myRoles: roles, projectCount: 0, ...(warnings.length ? { warnings } : {}) });
 });
+route("DELETE", "/areas/{areaId}", ({ params }) => {
+  const idx = db.areas.findIndex((a) => a.id === params.areaId);
+  if (idx < 0) return problem(404, "not_found", "Área não encontrada.");
+  if (db.projects.some((p) => p.areaId === params.areaId))
+    return problem(409, "area_not_empty", "A área ainda tem projetos", "Arquive os projetos da área antes de excluí-la.");
+  db.areas.splice(idx, 1);
+  save();
+  return json(204, null);
+});
 route("PATCH", "/areas/{areaId}", ({ params, body }) => {
   const area = db.areas.find((a) => a.id === params.areaId);
   if (!area) return problem(404, "not_found", "Área não encontrada.");

@@ -30,6 +30,15 @@ Regras:
 
 Pela API (automação), veja o [apêndice](#apêndice-gerenciar-pessoas-pela-api).
 
+## Configurar e remover áreas
+
+- **Editar:** na página da área, **"Configurações da área"** (só quem administra a área). Dá para mudar nome,
+  descrição, catálogo e schema padrão, workspaces e warehouses de teste e oficial e o time de revisão
+  técnica. O identificador não muda. Mudanças de host ou warehouse são aplicadas automaticamente aos
+  projetos ativos da área em cerca de 30 s.
+- **Remover:** na mesma tela, em **"Zona de perigo"** (só quem está em `VS_PLATFORM_ADMINS`). A área precisa
+  estar sem projetos ativos: arquive-os antes.
+
 ## Liberar a publicação de um projeto novo
 
 **Quando:** a cada projeto criado. A plataforma mostra "Aguardando a equipe de tecnologia liberar a
@@ -182,10 +191,10 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/j
 Quem chama precisa ser admin da área. O token identifica o usuário (o próprio Databricks Apps faz a
 autenticação).
 
-## Apêndice: editar uma área pela API
+## Apêndice: editar e remover uma área pela API
 
-> A interface ainda não tem a tela de edição da área (veja [Problemas conhecidos](TROUBLESHOOTING.md#problemas-conhecidos)).
-> Enquanto isso, quem administra a área pode editá-la pela API.
+Pela interface, use **"Configurações da área"** (veja [Configurar e remover áreas](#configurar-e-remover-áreas)).
+Pela API, útil para automação, quem administra a área pode editá-la assim:
 
 Envie **só os campos que vão mudar**. Os outros ficam como estão.
 
@@ -214,6 +223,16 @@ A resposta traz a área atualizada e, se houver, `warnings` (por exemplo, o avis
 ser verificado). As validações são as mesmas da criação: formato do host, warehouse por ambiente e time
 de revisão.
 
-A mudança é gravada na área. Ela **não altera na hora os repositórios já criados**: os GitHub Environments
-desses projetos mantêm o host e o warehouse gravados na criação. Para mudar um projeto existente, a TI
-ajusta as variáveis `DATABRICKS_HOST`/`DATABRICKS_WAREHOUSE_ID` do Environment no GitHub.
+Mudanças de host ou warehouse também valem para os **projetos ativos** da área: a plataforma atualiza
+as variáveis `DATABRICKS_HOST` e `DATABRICKS_WAREHOUSE_ID` dos GitHub Environments deles automaticamente,
+em até um ciclo de sincronização (cerca de 30 s). A atualização aparece na linha do tempo de cada projeto.
+
+### Remover uma área
+
+Só quem está em `VS_PLATFORM_ADMINS` remove áreas, e só áreas **sem projetos ativos**: arquive os projetos
+antes. Se houver algum, a API responde `409` (`area_not_empty`). A remoção é lógica: a área some da
+plataforma, mas os registros continuam no banco para auditoria.
+
+```bash
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$URL/api/areas/$AREA"   # 204 = removida
+```

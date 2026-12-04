@@ -435,7 +435,7 @@ Base: `/api`. JSON, `camelCase`. IDs = string (UUID v7). Datas ISO-8601 UTC. Err
 | Grupo | Endpoints |
 |---|---|
 | Sistema | `GET /health`, `GET /me`, `GET /config` (features e limites para a UI) |
-| Áreas | `GET/POST /areas`, `GET/PATCH/DELETE /areas/{areaId}` (DELETE só admin da plataforma e sem projetos ativos — `409 area_not_empty`), `GET/PUT /areas/{areaId}/members` |
+| Áreas | `GET/POST /areas`, `GET/PATCH/DELETE /areas/{areaId}` (DELETE só admin da plataforma e sem projetos ativos — `409 area_not_empty`; *soft delete*: a área some das listas e não aceita projetos, mas fica para a auditoria dos projetos arquivados e o slug não é reutilizado), `GET/PUT /areas/{areaId}/members` |
 | Templates | `GET /templates` (opções do template: estilo, banco, etc.) |
 | Projetos | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{projectId}`, `POST /projects/{projectId}/retry-setup`, `GET /projects/{projectId}/journey`, `GET /projects/{projectId}/activity` |
 | Conversa | `GET/POST /projects/{projectId}/messages`, `GET /projects/{projectId}/turns/{turnId}`, `GET /projects/{projectId}/turns/{turnId}/events?after=`, `POST /projects/{projectId}/turns/{turnId}/cancel` |
@@ -602,6 +602,6 @@ não-`/api`). Um único processo/porta (`DATABRICKS_APP_PORT`).
 | GitHub App (permissões do §4.2, incl. *event policy* de Actions e bypass de criação de `release/*`) | Não testado; o E2E usou PAT |
 | "Não-admin não cria `release/*`" | Não validado (mesma causa do C2) |
 | Job agendado de credenciais (criação/remoção automática — C5b) | Não implementado na v1; a TI roda o script manualmente |
-| Tela de edição da área (`PATCH /areas/{id}`: workspaces, warehouses, time de revisão) | Lacuna: a UI só cria; a edição exige a API. Pedida ao frontend |
+| Tela de edição da área (`PATCH /areas/{id}`: workspaces, warehouses, time de revisão) | Em andamento no frontend. Mudança de host/warehouse da área é reaplicada pelo Syncer nos GitHub Environments dos projetos ativos (`protection_updated` com `envVars`) — **validado** (`a95cf5e830b1`). Residual baixo: warehouse inexistente é aceito no PATCH e só falha no deploy (validação pedida ao backend) |
 | Tela de membros da área (papéis maker/tech_reviewer/business_approver) | **Resolvido** no T13: tela "Pessoas da área" (`/areas/:id/pessoas`, só admin), validada contra a API real |
 | BUG-I (timeout em `POST /areas` com host inalcançável), BUG-L (URL de prod nula em outro workspace), BUG-K (`columns=[]` em data sources) | **Resolvidos** (build `207f35a688de`, reteste do QA). Residual do BUG-I: **regra refinada implantada**: sonda pública `GET <host>/oidc/.well-known/oauth-authorization-server` (5 s, sem credencial) — 200/401/403 = aceita; DNS, 404 ou **400** (resposta do gateway da Databricks para workspace inexistente, observada na rede do Databricks Apps) = `422` no campo do host; timeout/conexão bloqueada/outro status = aceita com aviso `Area.warnings[host_unverified]` na resposta. **Fechado** em `9ba60dc96823` (reteste do QA): workspace inexistente recebe 400 do gateway e é recusado (`422`); `host_unverified` fica só para timeout ou conexão recusada |

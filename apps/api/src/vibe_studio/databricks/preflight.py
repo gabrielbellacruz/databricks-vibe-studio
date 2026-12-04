@@ -144,6 +144,58 @@ def other_workspace(host: str | None) -> bool:
     return bool(host) and bool(platform_host()) and _norm(host) != platform_host()
 
 
+WAREHOUSE_NOT_FOUND = "Não encontramos esse SQL warehouse no workspace. Confira o ID com a equipe de tecnologia."
+WAREHOUSE_UNVERIFIED = ("Não conseguimos verificar esse SQL warehouse a partir da plataforma. Confira o ID com a equipe "
+                        "de tecnologia; ele só será validado no primeiro deploy.")
+
+
+def check_warehouses_exist(items: list[tuple[str, str | None, str | None]]) -> list[dict[str, str]]:
+    """Obs. do QA: o warehouse informado precisa existir no workspace do ambiente.
+
+    items = [(field, host_ou_None_para_plataforma, warehouse_id)]. Não encontrado → 422 no campo; sem acesso ao
+    workspace, timeout ou erro → aceita com aviso warehouse_unverified (e log): a validação final é o primeiro deploy.
+    """
+    from vibe_studio.settings import get_settings
+
+    if get_settings().simulate_integrations:
+        return []
+    errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+    for field, host, wh in items:
+        if not wh:
+            continue
+
+        def lookup(host: str | None = host, wh: str = wh) -> bool | None:
+            if host:
+                w = client_for_host(host)
+            else:
+                from vibe_studio.databricks.client import platform_client
+
+                w = platform_client()
+            if w is None:
+                return None
+            from databricks.sdk.errors import NotFound
+
+            try:
+                w.warehouses.get(id=wh)
+                return True
+            except NotFound:
+                return False
+
+        try:
+            found = with_deadline(lookup)
+        except Exception as e:  # noqa: BLE001 - sem permissão/timeout: não bloqueia
+            log.warning("warehouse %s não verificável: %s", wh, str(e)[:120])
+            found = None
+        if found is False:
+            errors.append({"field": field, "message": WAREHOUSE_NOT_FOUND})
+        elif found is None:
+            warnings.append({"code": "warehouse_unverified", "field": field, "message": WAREHOUSE_UNVERIFIED})
+    if errors:
+        raise ApiError(422, "validation_error", "SQL warehouse não encontrado", errors[0]["message"], errors=errors)
+    return warnings
+
+
 def check_area_warehouses(staging_host: str | None, staging_wh: str | None, prod_host: str | None,
                           prod_wh: str | None) -> None:
     """§7.1: ambiente em outro workspace exige o warehouse daquele workspace (o deploy não tem fallback)."""
