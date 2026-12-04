@@ -106,17 +106,18 @@ test("avisos da criação (warnings) aparecem em amarelo no campo, sem bloquear"
   expect(location.pathname).toMatch(/^\/areas\//);
 });
 
-test("buildAreaPatch: só o que mudou; vazio em opcional = null; host vazio volta ao da plataforma", async () => {
+test("buildAreaPatch: só o que mudou; vazio em opcional = null (inclusive host)", async () => {
   const { buildAreaPatch } = await import("./CreateAreaDialog");
   const area = {
     id: "a", name: "Comercial", slug: "comercial", githubOwner: "org", createdAt: "2026-01-01T00:00:00Z",
     description: "Vendas", defaultCatalog: "main", stagingWorkspaceHost: "https://dbc-stg.cloud.databricks.com", stagingWarehouseId: "abcd1234",
   };
   const form = { name: "Comercial", description: "Vendas", catalog: "main", schema: "", stagingHost: "https://dbc-stg.cloud.databricks.com", prodHost: "", stagingWh: "abcd1234", prodWh: "", techTeam: "" };
-  expect(buildAreaPatch(area, form, "https://demo.cloud.databricks.com").body).toEqual({});
+  expect(buildAreaPatch(area, form).body).toEqual({});
   expect(buildAreaPatch(area, { ...form, catalog: "", techTeam: "org/ti" }).body).toEqual({ defaultCatalog: null, techReviewTeam: "@org/ti" });
-  expect(buildAreaPatch(area, { ...form, stagingHost: "" }, "https://demo.cloud.databricks.com").body).toEqual({ stagingWorkspaceHost: "https://demo.cloud.databricks.com" });
-  expect(buildAreaPatch(area, { ...form, stagingHost: "" }, undefined).error).toMatch(/workspace da plataforma/);
+  // Esvaziar o host = voltar ao workspace da plataforma (null no contrato), com ou sem o host conhecido.
+  expect(buildAreaPatch(area, { ...form, stagingHost: "" }).body).toEqual({ stagingWorkspaceHost: null });
+  expect(buildAreaPatch(area, { ...form, stagingHost: "" })).toEqual({ body: { stagingWorkspaceHost: null }, error: undefined });
 });
 
 test("Configurações da área: admin edita, PATCH só com o que mudou, 422 e aviso no campo", async () => {

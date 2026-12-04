@@ -4,8 +4,8 @@
 #   - service principal de deploy (ou reutiliza um existente) com acesso ao workspace;
 #   - federation policy: o SP só aceita tokens OIDC do GitHub Actions deste repositório
 #     rodando no GitHub Environment correspondente (sem segredos de longa duração);
-#   - GitHub Environment com deployment branch policy (staging = release/*, prod = main)
-#     e as variáveis lidas pelos workflows de deploy.
+#   - as variáveis do GitHub Environment saem como output (variaveis_environment): este Terraform não
+#     altera o GitHub. Environments, branch policies e rulesets ficam com quem cria o repositório.
 #
 # Dados: o app consulta o Unity Catalog com a permissão de quem o usa (OBO), então nenhum
 # GRANT de tabela é necessário aqui. Veja README.md para o caso de leitura com o SP do app.
@@ -19,7 +19,6 @@ module "staging" {
   providers = {
     databricks.account   = databricks.account
     databricks.workspace = databricks.staging
-    github               = github
   }
 
   ambiente                   = "staging"
@@ -32,8 +31,6 @@ module "staging" {
   existing_service_principal = var.staging.existing_service_principal
   oidc_subject               = "${local.repo_subject_prefix}:environment:staging"
   github_repository          = var.github_repository
-  manage_github_environment  = var.manage_github_environments
-  branch_pattern             = "release/*"
 }
 
 module "prod" {
@@ -41,7 +38,6 @@ module "prod" {
   providers = {
     databricks.account   = databricks.account
     databricks.workspace = databricks.prod
-    github               = github
   }
 
   ambiente                   = "prod"
@@ -54,6 +50,4 @@ module "prod" {
   existing_service_principal = var.prod.existing_service_principal
   oidc_subject               = "${local.repo_subject_prefix}:environment:prod"
   github_repository          = var.github_repository
-  manage_github_environment  = var.manage_github_environments
-  branch_pattern             = "main"
 }

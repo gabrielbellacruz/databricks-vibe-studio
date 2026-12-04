@@ -550,7 +550,7 @@ route("GET", "/areas", () =>
 route("POST", "/areas", ({ body }) => {
   const b = body as AreaCreate;
   if (!b?.name || !b?.slug || !b?.githubOwner) return problem(422, "validation_error", "Preencha nome, identificador e organização do GitHub.");
-  if (db.areas.some((a) => a.slug === b.slug)) return problem(409, "conflict", "Já existe uma área com esse identificador.");
+  if (db.areas.some((a) => a.slug === b.slug)) return problem(409, "slug_taken", "Identificador já em uso", `Já existe uma área "${b.slug}".`);
   // Warehouse obrigatório quando o workspace do ambiente é diferente do da plataforma (contrato: 422 com field).
   const PLATFORM_HOST = "https://demo.cloud.databricks.com";
   const missingWh = (
@@ -683,7 +683,9 @@ route("POST", "/projects", ({ body }) => {
   const slug = b.slug || b.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 20);
   if (!/^[a-z][a-z0-9-]{1,19}$/.test(slug))
     return problem(422, "validation_error", "O identificador do projeto é inválido.", "Use de 2 a 20 letras minúsculas, números ou hífen, começando com letra.");
-  if (db.projects.some((p) => p.slug === slug && p.areaId === area.id)) return problem(409, "conflict", "Já existe um projeto com esse identificador nesta área.");
+  // Como o backend: identificador único no workspace inteiro (nomes de app são globais) → 409 slug_taken, sem field.
+  if (db.projects.some((p) => p.slug === slug))
+    return problem(409, "slug_taken", "Nome já em uso", `Já existe um projeto com o identificador "${slug}". Escolha outro.`);
   // Simulação do plano Free (R9): na área Financeiro, repositório privado explícito é recusado.
   if (area.id === "area-financeiro" && b.repoVisibility === "private")
     return json(422, {

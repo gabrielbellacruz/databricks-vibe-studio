@@ -43,7 +43,7 @@ databricks workspace-settings-v2 patch-public-workspace-setting enable_obo_user_
 | Item | Detalhe |
 |---|---|
 | **Plano da conta/organização** | Para repositórios **privados** (padrão e recomendado): **GitHub Team, Pro ou Enterprise**. No plano Free, o GitHub não permite rulesets, CODEOWNERS obrigatório nem Environments com branch policy em repositórios privados. Em conta Free, só é possível usar `VS_DEFAULT_REPO_VISIBILITY=public` (veja o aviso abaixo) |
-| **GitHub App** (recomendado) ou **PAT fine-grained** | Permissões em [CONFIGURACAO.md](CONFIGURACAO.md#1-credencial-do-github) |
+| **GitHub App** (obrigatório em produção, de preferência numa organização) ou **PAT** (só testes) | Permissões e motivo em [CONFIGURACAO.md](CONFIGURACAO.md#1-credencial-do-github) |
 | **Time de revisão técnica** | Um time do GitHub (ex.: `@minha-org/time-ti`) que vira dono do `CODEOWNERS` dos repositórios gerados. **Obrigatório quando o dono dos repositórios é uma organização** |
 | **GitHub Actions** habilitado | Os repositórios gerados usam Actions para CI e deploy |
 | **Repositório template** | Criado por você a partir de `templates/app-template` ([CONFIGURACAO.md](CONFIGURACAO.md#2-repositório-template)) |

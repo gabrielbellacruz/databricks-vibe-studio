@@ -288,6 +288,9 @@ def _publish_failed(db: Session, p: Project | None, ctx: OpContext, problem: dic
 
 # --- aprovação do negócio e promoção -----------------------------------------------------------------
 
+OVERRIDE_MIN_CHARS = 10  # justificativa da aprovação excepcional (auditoria)
+
+
 def decide(session: Session, user: CurrentUser, project: Project, roles: set[str], *, decision: str,
            comment: str | None, admin_override: bool) -> tuple[Approval, Operation | None]:
     event = "business_approved" if decision == "approved" else "business_rejected"
@@ -311,8 +314,9 @@ def decide(session: Session, user: CurrentUser, project: Project, roles: set[str
         if "admin" not in roles:
             raise ApiError(403, "forbidden_role", "Sem permissão",
                            "Só administradores da área podem aprovar em caráter excepcional.")
-        if not comment:
-            raise validation_error("Justifique a aprovação excepcional.", "comment")
+        if len(comment or "") < OVERRIDE_MIN_CHARS:  # mesmo mínimo da UI (NowPanel); comment já vem com strip
+            raise validation_error(f"Justifique a aprovação excepcional (pelo menos {OVERRIDE_MIN_CHARS} caracteres).",
+                                   "comment")
         override_used = True
     elif admin_override and "admin" not in roles:
         raise ApiError(403, "forbidden_role", "Sem permissão",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 
@@ -13,14 +15,43 @@ from vibe_studio.settings import get_settings
 from vibe_studio.templates import list_templates
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 @router.get("/health", operation_id="getHealth")
 def health() -> dict:
     ok = dbs.ping()
-    checks = {"database": "ok" if ok else "error", "oboApps": _obo_check()}
-    return {"status": "ok" if ok and checks["oboApps"] != "error" else "degraded", "version": __version__,
-            "checks": checks}
+    checks = {"database": "ok" if ok else "error", "oboApps": _obo_check(), "workspaceRoot": _root_check()}
+    degraded = not ok or "error" in (checks["oboApps"], checks["workspaceRoot"])
+    return {"status": "degraded" if degraded else "ok", "version": __version__, "checks": checks}
+
+
+_root_cache: dict[str, object] = {}
+
+
+def _root_check() -> str:
+    """D3: a raiz das prévias não pode dar acesso a `users`/`account users` (`error` → health degraded + log)."""
+    import time
+
+    if get_settings().simulate_integrations:
+        return "skipped"
+    now = time.monotonic()
+    if _root_cache.get("at") and now - float(_root_cache["at"]) < 600:
+        return str(_root_cache["value"])
+    try:
+        from vibe_studio.preview import provisioner
+
+        exposed = provisioner.workspace_root_exposure()
+        value = "error" if exposed else "ok"
+        if exposed:
+            log.error("D3: a pasta das prévias %s dá acesso a %s; mova VS_WORKSPACE_ROOT para fora de "
+                      "/Workspace/Shared (ex.: home do SP da plataforma)", provisioner.workspace_root(),
+                      ", ".join(exposed))
+    except Exception as e:  # noqa: BLE001 - sem permissão de ler a ACL: não derruba o health
+        log.info("não foi possível conferir a ACL da pasta das prévias: %s", str(e)[:120])
+        value = "skipped"
+    _root_cache.update(at=now, value=value)
+    return value
 
 
 _obo_cache: dict[str, object] = {}

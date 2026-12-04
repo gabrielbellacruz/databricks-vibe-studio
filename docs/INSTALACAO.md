@@ -50,11 +50,23 @@ Os apps nascem de um repositório **template** seu, criado a partir de `template
 
 ```bash
 cp -R templates/app-template /tmp/vibe-studio-app-template && cd /tmp/vibe-studio-app-template
+# Aponte os checks de governança para o SEU template. Valor de partida: OWNER/vibe-studio-app-template
+# (em ci, protected-paths e promotion-source):
+sed -i.bak -E 's#^( *VS_TEMPLATE_REPO: ).*#\1<org>/vibe-studio-app-template#' .github/workflows/*.yml \
+  && rm -f .github/workflows/*.bak
+grep -rn 'VS_TEMPLATE_REPO:' .github/workflows/    # as 3 linhas devem mostrar <org>/vibe-studio-app-template
 git init -b main && git add . && git commit -m "Modelo padrão do Vibe Studio"
 gh repo create <org>/vibe-studio-app-template --private --source . --push
 gh api -X PATCH repos/<org>/vibe-studio-app-template -F is_template=true
 cd - && rm -rf /tmp/vibe-studio-app-template
 ```
+
+> **Por que trocar `VS_TEMPLATE_REPO`.** Os checks `protected-paths` e `promotion-source` usam esse valor para
+> reconhecer o repositório template, que não tem releases nem time de revisão, e aprová-lo sem análise. O `ci`
+> o usa para aceitar o marcador `@OWNER/TECH-TEAM` do `CODEOWNERS` só no template. Nos repositórios dos apps,
+> eles sempre rodam por completo. Se você esquecer de trocar `OWNER/vibe-studio-app-template`, a falha é
+> **segura**: os checks passam a valer também no próprio template, então o CI dele falha (marcador não
+> substituído) e os PRs dele para `main` falham em `promotion-source`, até você corrigir o valor. Use o mesmo valor de `VS_TEMPLATE_REPO` da instalação ([passo 5](#5-preencher-a-configuração)).
 
 Confira: `gh api repos/<org>/vibe-studio-app-template --jq '{visibility, is_template}'` deve trazer
 `"is_template": true`. Recomendado: proteja a branch `main` do template (PR obrigatório + check `ci`),
@@ -65,10 +77,10 @@ porque toda mudança nele chega a todos os apps novos. Detalhes em
 
 Escolha uma opção (detalhes e permissões em [CONFIGURACAO.md](CONFIGURACAO.md#1-credencial-do-github)):
 
-- **GitHub App** (recomendado para produção): crie o App na organização, instale-o em `<org>` com acesso
+- **GitHub App** (**obrigatório em produção**; prefira uma organização GitHub): crie o App na organização, instale-o em `<org>` com acesso
   a todos os repositórios (ou ao template + repositórios dos apps) e anote o **App ID**, o
   **Installation ID** e a **chave privada** (`.pem`).
-- **PAT fine-grained**: emitido por uma conta de serviço, restrito a `<org>`.
+- **PAT** (só avaliação e testes: em modo token a aprovação do negócio é só detectiva): emitido por uma conta de serviço, restrito a `<org>`.
 
 Guarde a chave ou o token fora do repositório. Ele vai para o secret scope no passo 8.
 
@@ -92,6 +104,7 @@ Edite `scripts/instalacao.env` (o arquivo está no `.gitignore` e **não contém
 | `VS_TECH_REVIEW_TEAM` | Time de revisão técnica, ex.: `@<org>/time-ti` |
 | `VS_DEFAULT_REPO_VISIBILITY` | `private` (exige GitHub Team/Pro/Enterprise) ou `public` |
 | `VS_RELEASE_REQUIRED_REVIEWS` | `1` (deixe assim em produção) |
+| `VS_WORKSPACE_ROOT` | Deixe vazio: o instalador usa a pasta do SP do app, que é privada ([por quê](CONFIGURACAO.md#5-variáveis-da-instalação)) |
 
 `VS_STAGING_DEPLOY_CLIENT_IDS` e `VS_PROD_DEPLOY_CLIENT_IDS` são preenchidas no passo 7. A lista
 completa de variáveis está em [CONFIGURACAO.md](CONFIGURACAO.md#5-variáveis-da-instalação).
@@ -121,11 +134,17 @@ cd infra/terraform
 cp terraform.tfvars.example terraform.tfvars   # preencha: account id, <perfil-conta>, installation_id
                                                # (o VS_INSTALLATION_ID do passo 6), hosts, IDs e perfis
                                                # dos workspaces de staging e prod, pool_size
+cp backend.tf.example backend.tf               # estado remoto (recomendado): ajuste bucket, key e região
 terraform init && terraform apply
 terraform output -raw VS_STAGING_DEPLOY_CLIENT_IDS
 terraform output -raw VS_PROD_DEPLOY_CLIENT_IDS
 cd ../..
 ```
+
+> **Estado do Terraform.** Sem `backend.tf`, o estado fica só na máquina de quem aplicou e se perde com ela.
+> O exemplo usa S3 com versionamento, criptografia e lock nativo (`use_lockfile`, Terraform ≥ 1.10). Se você já
+> aplicou com estado local, crie o `backend.tf` e rode `terraform init -migrate-state`. O estado não tem
+> segredos, mas tem IDs dos SPs: restrinja o bucket à TI.
 
 Copie as duas saídas (formato `applicationId:idNumérico`, separados por vírgula) para
 `scripts/instalacao.env`. Um mesmo SP **não pode** estar nos dois pools.
@@ -177,7 +196,7 @@ As 6 etapas do instalador:
 | 3 Lakebase | Cria o projeto Lakebase (`VS_LAKEBASE_PROJECT`, escala a zero), se não existir, e resolve branch, banco e endpoint |
 | 4 Build | Monta `build/app`: backend, interface compilada, contratos e dependências com hash |
 | 5 Deploy | Gera o `app.yaml` (sem segredos), valida e implanta o bundle (`databricks.yml`) e inicia o app |
-| 6 Verificação | Cria `/Workspace/Shared/vibe-studio` com `CAN_MANAGE` para o SP do app e chama `/api/health` |
+| 6 Verificação | Cria a pasta das prévias (padrão: `/Workspace/Users/<SP do app>/vibe-studio`) com `CAN_MANAGE` para o SP do app e chama `/api/health` |
 
 No fim aparecem a URL da plataforma (`Vibe Studio instalado: https://…databricksapps.com`) e o
 **SP do app**. O instalador é idempotente: para atualizar a plataforma, rode o mesmo comando de novo.
@@ -202,7 +221,7 @@ databricks permissions update warehouses <warehouse-id> -p <perfil-do-ambiente> 
 ```bash
 TOKEN=$(databricks auth token -p <perfil> | jq -r .access_token)
 URL=$(databricks apps get <VS_APP_NAME> -p <perfil> -o json | jq -r .url)
-curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/health"   # {"status":"ok","checks":{"database":"ok","oboApps":"ok"}}
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/health"   # {"status":"ok","checks":{"database":"ok","oboApps":"ok","workspaceRoot":"ok"}}
 curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/config"   # authMode=databricks_apps, llmAvailable=true, githubConfigured=true
 ```
 
@@ -235,8 +254,33 @@ A partir daqui, o fluxo é o do [Guia do usuário](GUIA-DO-USUARIO.md).
 
 - **Atualizar:** baixe a nova versão do código e rode `make deploy ...` de novo. As migrações do banco
   rodam ao iniciar o app. **Não mude** `VS_APP_NAME` nem `VS_INSTALLATION_ID`.
+- **Vindo de uma versão anterior que usava `/Workspace/Shared/vibe-studio`:** deixe `VS_WORKSPACE_ROOT` vazio,
+  reinstale (as prévias passam para a pasta do SP do app) e confira que o `/api/health` mostra
+  `"workspaceRoot":"ok"`. Depois, verifique se a pasta antiga ainda existe e apague-a:
+
+  ```bash
+  databricks workspace get-status /Workspace/Shared/vibe-studio -p <perfil>      # existe?
+  databricks workspace delete /Workspace/Shared/vibe-studio --recursive -p <perfil>
+  ```
 - **Desinstalar:** pare e remova o app (`databricks apps delete <VS_APP_NAME> -p <perfil>`), o projeto
-  Lakebase (`databricks postgres delete-project projects/<VS_LAKEBASE_PROJECT> -p <perfil>`), o secret scope
+  Lakebase (veja o aviso abaixo), o secret scope
   (`databricks secrets delete-scope vibe-studio -p <perfil>`) e, se quiser, o pool (`terraform destroy` em
   `infra/terraform`). Os repositórios e apps dos projetos (`<slug>-dev`, `-stg` e o de prod) **não** são
   removidos automaticamente.
+
+> **Lakebase: remoção em duas fases.** `databricks postgres delete-project projects/<VS_LAKEBASE_PROJECT> -p <perfil>`
+> faz um *soft delete*: o projeto fica recuperável por **7 dias** (`databricks postgres undelete-project`) e só
+> depois é apagado de vez (o `purge_time` aparece em `databricks postgres get-project`). A documentação da
+> Databricks não diz se o armazenamento é cobrado durante esses 7 dias. Como os dados continuam existindo, conte
+> com cobrança de armazenamento até a remoção definitiva e confira em `system.billing.usage`
+> (`billing_origin_product = 'LAKEBASE'`). Se não precisar recuperar nada, apague de vez na hora com
+> `--purge`, que é **irreversível**:
+>
+> ```bash
+> databricks postgres delete-project projects/<VS_LAKEBASE_PROJECT> --purge -p <perfil>
+> ```
+>
+> Use `--purge` **na primeira remoção**. Num projeto que já está em soft delete, `delete-project --purge`
+> responde `not found` (observado na v1): ele só some de vez no `purge_time`. Para antecipar, seria preciso
+> `undelete-project` e depois `delete-project --purge` (caminho não testado).
+

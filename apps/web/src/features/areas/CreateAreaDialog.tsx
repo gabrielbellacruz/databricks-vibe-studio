@@ -4,7 +4,7 @@ import { Plus, Save, Settings } from "lucide-react";
 import { useConfig, useCreateArea, useMe, useUpdateArea, type AreaUpdate } from "@/api/hooks";
 import { DeleteAreaZone } from "./DeleteAreaZone";
 import type { Area } from "@/api/types";
-import { ApiError, errorMessage } from "@/api/errors";
+import { ApiError, errorMessage, fieldError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/label";
@@ -82,7 +82,6 @@ export function buildAreaPatch(
     prodWh: string;
     techTeam: string;
   },
-  platformHost?: string | null,
 ): { body: AreaUpdate; error?: string } {
   const body: Record<string, string | null> = {};
   const set = (key: keyof AreaUpdate, next: string | null, prev: string | null | undefined) => {
@@ -96,19 +95,10 @@ export function buildAreaPatch(
   set("stagingWarehouseId", opt(form.stagingWh), area.stagingWarehouseId);
   set("prodWarehouseId", opt(form.prodWh), area.prodWarehouseId);
   set("techReviewTeam", form.techTeam.trim() ? normalizeTeam(form.techTeam) : null, area.techReviewTeam);
-  // Host vazio = voltar ao workspace da plataforma (o contrato não aceita null em host).
-  let error: string | undefined;
-  for (const [key, value, prev] of [
-    ["stagingWorkspaceHost", form.stagingHost, area.stagingWorkspaceHost],
-    ["prodWorkspaceHost", form.prodHost, area.prodWorkspaceHost],
-  ] as const) {
-    const next = value.trim() ? normalizeHost(value) : prev ? (platformHost ? normalizeHost(platformHost) : undefined) : null;
-    if (next === undefined) {
-      error = "Para voltar ao workspace da plataforma, informe o endereço dele no campo.";
-      continue;
-    }
-    set(key, next, prev);
-  }
+  // Host vazio = voltar ao workspace da plataforma: o contrato aceita null (a resposta omite o campo).
+  set("stagingWorkspaceHost", form.stagingHost.trim() ? normalizeHost(form.stagingHost) : null, area.stagingWorkspaceHost);
+  set("prodWorkspaceHost", form.prodHost.trim() ? normalizeHost(form.prodHost) : null, area.prodWorkspaceHost);
+  const error: string | undefined = undefined;
   return { body: body as AreaUpdate, error };
 }
 
@@ -177,10 +167,9 @@ function AreaFormDialog({ area }: { area?: Area }) {
     !teamErr &&
     !stagingWhErr &&
     !prodWhErr;
-  const fieldErr = (f: string) =>
-    mutation.error instanceof ApiError ? mutation.error.problem?.errors?.find((e) => e.field === f)?.message : undefined;
+  const fieldErr = (f: string) => fieldError(mutation.error, f);
   const formValues = { name, description, catalog, schema, stagingHost, prodHost, stagingWh, prodWh, techTeam };
-  const patch = area ? buildAreaPatch(area, formValues, platformHost) : null;
+  const patch = area ? buildAreaPatch(area, formValues) : null;
   const hasChanges = !patch || Object.keys(patch.body).length > 0;
 
   return (

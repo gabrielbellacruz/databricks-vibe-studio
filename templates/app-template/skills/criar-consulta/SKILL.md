@@ -11,10 +11,16 @@ chave de consulta usada por `useAnalyticsQuery('<chave>')` ou por gráficos (`qu
 ## 1. Arquivo SQL
 
 - Nome: `config/queries/<chave>.obo.sql`; `<chave>` em `snake_case` (`vendas_por_regiao`).
-  O sufixo `.obo` faz a consulta rodar **com a permissão de quem abre o app**. Use sempre `.obo.sql`.
+  O sufixo `.obo` faz a consulta rodar **com a permissão de quem abre o app**. Use sempre `.obo.sql`:
+  um `.sql` sem `.obo` rodaria com a identidade do app e é recusado pelos testes de contrato.
+- No servidor (`server/**`), se precisar consultar, faça só dentro do escopo do usuário:
+  `await appkit.asUser(req).analytics.query('<chave>')` ou `appkit.asUser(req).run(async (kit) => kit.analytics.query(...))`.
+  Execução direta de SQL (`statementExecution`, `getWorkspaceClient()`) é proibida e falha no CI.
 - Somente leitura: um único `SELECT` (ou `WITH ... SELECT`), sem `;` no meio.
 - Use apenas as tabelas listadas em `config/data-sources.json` (escolhidas pela pessoa no Vibe Studio),
-  com nome completo `catalogo.schema.tabela`. Se faltar uma tabela, peça para a pessoa escolhê-la na tela de dados.
+  **sempre** com o nome completo de 3 partes `catalogo.schema.tabela`. Nomes de 1 ou 2 partes (`pedidos`,
+  `vendas.pedidos`) são recusados ao gravar a consulta. Se faltar uma tabela, peça para a pessoa escolhê-la
+  na tela de dados.
 - Filtros vêm de parâmetros nomeados, declarados com tipo (e valor de exemplo opcional):
   ```sql
   -- @param data_inicio DATE = 2024-01-01

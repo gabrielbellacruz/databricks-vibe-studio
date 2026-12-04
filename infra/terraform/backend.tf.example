@@ -1,0 +1,13 @@
+# Estado remoto do Terraform da instalação (recomendado; sem ele o estado fica só na máquina de quem
+# aplicou). Copie para backend.tf, ajuste e rode `terraform init -migrate-state`.
+# O estado não contém segredos (não há databricks_service_principal_secret), mas contém IDs de SPs:
+# restrinja o bucket à TI e ligue versionamento e criptografia.
+terraform {
+  backend "s3" {
+    bucket       = "minha-empresa-terraform-state" # bucket com versionamento ligado
+    key          = "vibe-studio/instalacao.tfstate"
+    region       = "sa-east-1"
+    encrypt      = true
+    use_lockfile = true # lock nativo do S3 (Terraform >= 1.10)
+  }
+}

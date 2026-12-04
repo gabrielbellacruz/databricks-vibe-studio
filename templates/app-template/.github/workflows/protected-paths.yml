@@ -8,8 +8,10 @@
 #   - dados do PR (nomes de arquivo) nunca são interpolados em `run:`; vão por arquivo;
 #   - fail-closed: erro de API, paginação incompleta ou >= 3000 arquivos = falha.
 #
-# Modo: com a variável de repositório PROTECTED_PATHS_ENFORCE=true o check bloqueia
-# (obrigatório no ruleset de release/**). Sem ela, só avisa (a revisão de code owner vale).
+# Sempre bloqueia (sem interruptor por variável de repositório). É obrigatório no ruleset quando
+# VS_RELEASE_REQUIRED_REVIEWS=0; com revisão obrigatória, fica informativo e a revisão de code owner vale.
+# O job NUNCA é pulado por `if` (um job pulado conta como aprovado no ruleset): só no repositório
+# template, identificado pelo nome fixo abaixo, ele passa de forma trivial.
 name: protected-paths
 
 on:
@@ -25,11 +27,13 @@ concurrency:
   group: protected-paths-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+env:
+  # Repositório template (owner/nome). Ao criar o seu template a partir deste, troque o valor.
+  VS_TEMPLATE_REPO: OWNER/vibe-studio-app-template
+
 jobs:
   protected-paths:
     name: protected-paths
-    # No repositório template não há releases; o check vale nos repositórios de projeto.
-    if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -37,9 +41,19 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      ENFORCE: ${{ vars.PROTECTED_PATHS_ENFORCE }}
     steps:
+      - name: Escopo (repositório template ou de projeto)
+        id: escopo
+        run: |
+          if [[ "$REPO" == "$VS_TEMPLATE_REPO" ]]; then
+            echo "template=true" >> "$GITHUB_OUTPUT"
+            echo "Repositório template ($REPO): não há releases; check aprovado sem análise."
+          else
+            echo "template=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Ler CODEOWNERS da branch de destino
+        if: steps.escopo.outputs.template != 'true'
         run: |
           set -euo pipefail
           gh api "repos/$REPO/contents/CODEOWNERS?ref=$BASE_SHA" --jq .content | base64 -d > "$RUNNER_TEMP/CODEOWNERS"
@@ -48,6 +62,7 @@ jobs:
           echo "Caminhos protegidos:"; cat "$RUNNER_TEMP/padroes.txt"
 
       - name: Listar arquivos do PR (paginação completa)
+        if: steps.escopo.outputs.template != 'true'
         run: |
           set -euo pipefail
           gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
@@ -63,6 +78,7 @@ jobs:
           fi
 
       - name: Conferir caminhos protegidos
+        if: steps.escopo.outputs.template != 'true'
         run: |
           set -euo pipefail
           python3 - "$RUNNER_TEMP/padroes.txt" "$RUNNER_TEMP/arquivos.tsv" <<'PY'
@@ -90,7 +106,6 @@ jobs:
                   if caminho and protegido(caminho):
                       achados.append(caminho)
 
-          bloquear = os.environ.get("ENFORCE", "").lower() == "true"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as resumo:
               resumo.write("### Caminhos protegidos\n\n")
               if not achados:
@@ -103,11 +118,8 @@ jobs:
               print("OK: nenhum caminho protegido alterado.")
               sys.exit(0)
           for c in sorted(set(achados)):
-              nivel = "error" if bloquear else "warning"
-              print(f"::{nivel}::Caminho protegido alterado: {c}")
-          if bloquear:
-              print("Bloqueado: nesta instalação não há revisão obrigatória; mudanças de governança "
-                    "são feitas pela TI fora do fluxo do Vibe Studio.")
-              sys.exit(1)
-          print("Aviso: requer revisão de code owner (ruleset).")
+              print(f"::error::Caminho protegido alterado: {c}")
+          print("Bloqueado: mudanças de governança exigem revisão de code owner (ou, em instalações sem "
+                "revisão obrigatória, são feitas pela TI fora do fluxo do Vibe Studio).")
+          sys.exit(1)
           PY

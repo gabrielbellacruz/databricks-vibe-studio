@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 from conftest import APPROVER, MAKER, REVIEWER, assert_contract, wait
@@ -92,6 +93,51 @@ def test_sql_problems(sql, expected):
     assert len(probs) == len(expected), probs
     for frag, prob in zip(expected, probs, strict=True):
         assert frag in prob
+
+
+# D1 (desafio do QA): casos que a regex aceitava e o parser recusa; e consultas legítimas que continuam valendo
+@pytest.mark.parametrize("sql,frag", [
+    ("SELECT * FROM rh.salarios", "nome completo"),
+    ("SELECT * FROM salarios", "nome completo"),
+    ("SELECT * FROM main.vendas.pedidos p JOIN rh.salarios s ON p.a = s.a", "nome completo"),
+    ("SELECT * FROM read_files('/Volumes/main/rh/arquivos')", "funções de tabela"),
+    ("SELECT * FROM IDENTIFIER('main.rh.salarios')", "funções de tabela"),
+    ("SELECT * FROM main.rh./**/salarios", "main.rh.salarios não está"),
+    ("SELECT * FROM main.rh.-- x\nsalarios", "main.rh.salarios não está"),
+    ("SELECT http_request('GET', 'https://exemplo.com')", "http_request não é permitida"),
+    ("SELECT ai_query('modelo', 'resuma')", "ai_query não é permitida"),
+    ("SELECT * FROM remote_query('conn', database => 'x', query => 'select 1')", "funções de tabela"),
+    ("SELECT secret('escopo', 'chave')", "secret não é permitida"),
+    ("SELECT * FROM range(10)", "funções de tabela"),
+    ("SELECT * FROM main.vendas.pedidos WHERE c IN (SELECT c FROM main.rh.salarios)", "main.rh.salarios não está"),
+    ("WITH a AS (SELECT * FROM main.rh.salarios) SELECT * FROM a", "main.rh.salarios não está"),
+    ("SELECT * FROM system.access.audit", "system.access.audit não está"),
+    ("SELECT * FROM main.vendas.pedidos UNION ALL SELECT * FROM main.rh.salarios", "main.rh.salarios não está"),
+])
+def test_sql_allowlist_blocks_bypasses(sql, frag):
+    probs = checks.sql_problems(sql, {"main.vendas.pedidos"})
+    assert any(frag in p for p in probs), probs
+
+
+@pytest.mark.parametrize("sql", [
+    ("SELECT date_trunc('DAY', ts) AS dia, count(*) AS n, sum(v) FROM main.vendas.pedidos "
+     "WHERE ts >= :inicio GROUP BY 1 ORDER BY 1"),
+    "WITH x AS (SELECT * FROM main.vendas.pedidos) SELECT round(avg(v), 2) AS m FROM x",
+    "SELECT `x` FROM `main`.`vendas`.`pedidos` LATERAL VIEW explode(arr) t AS y",
+    "SELECT regiao, row_number() OVER (PARTITION BY regiao ORDER BY v DESC) AS r FROM main.vendas.pedidos",
+    "SELECT coalesce(nullif(trim(nome), ''), 'Sem nome') AS n, cast(v AS DECIMAL(10, 2)) FROM main.vendas.pedidos",
+])
+def test_sql_allowlist_accepts_normal_queries(sql):
+    assert checks.sql_problems(sql, {"main.vendas.pedidos"}) == []
+
+
+def test_template_example_query_passes_and_empty_allowlist_blocks_tables():
+    tpl = (Path(__file__).resolve().parents[3] / "templates/app-template/config/queries/vendas_exemplo.obo.sql")
+    assert checks.sql_problems(tpl.read_text(), set()) == []  # VALUES + CTE, sem tabela
+    # sem dados escolhidos, nenhuma tabela é permitida (antes run_checks recebia None e não conferia)
+    files = {"config/queries/x.obo.sql": b"SELECT * FROM main.rh.salarios",
+             "shared/appkit-types/analytics.d.ts": b"  x: {\n"}
+    assert any("main.rh.salarios" in p for p in checks.run_checks(files, set()))
 
 
 def test_run_checks_finds_contract_problems():

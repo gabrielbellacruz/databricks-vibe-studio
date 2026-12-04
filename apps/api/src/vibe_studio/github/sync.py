@@ -36,6 +36,8 @@ def sync_project(session: Session, project: Project, actor: str = "github") -> N
         if project.state in SYNC_STATES:
             _sync(session, project)
         audit_main(session, project)
+        audit_governance_switches(session, project)
+        audit_workflows(session, project)
         check_deploy_credentials(session, project)
         _fill_missing_urls(session, github(), repo_of(project), project)
         ensure_protections(session, project)
@@ -111,6 +113,145 @@ def _auto_rerun_staging(db: Session, gh: Any, p: Project) -> int | None:
     except (GitHubError, Exception) as e:  # noqa: BLE001
         log.warning("re-run automático de staging falhou em %s: %s", p.id, str(e)[:120])
         return None
+
+
+SWITCH_TITLES = {
+    "is_template": "O repositório foi marcado como modelo no GitHub e as verificações obrigatórias deixam de rodar",
+    "protected_paths_enforce": "A verificação de arquivos protegidos foi desligada no GitHub",
+}
+SWITCH_RESTORED = "Verificação obrigatória restabelecida no GitHub"
+SWITCH_CHECK_SECONDS = 600  # 1–2 chamadas por projeto a cada 10 min (o sync roda a cada 30 s; limite da API)
+_switch_checked: dict[str, float] = {}
+
+
+def _switches_off(gh: Any, full: str) -> dict[str, bool]:
+    """D2 (desafio do QA): interruptores que desligam C3b/C3c sem mexer nos rulesets."""
+    from vibe_studio.settings import get_settings
+
+    off = {"is_template": bool((gh.get(f"/repos/{full}") or {}).get("is_template"))}
+    if get_settings().release_required_reviews == 0:  # só aí a plataforma liga PROTECTED_PATHS_ENFORCE (C3b)
+        try:
+            value = (gh.get(f"/repos/{full}/actions/variables/PROTECTED_PATHS_ENFORCE") or {}).get("value")
+        except GitHubError as e:
+            if e.status != 404:
+                raise
+            value = None
+        off["protected_paths_enforce"] = str(value).strip().lower() != "true"
+    return off
+
+
+def audit_governance_switches(db: Session, p: Project) -> int:
+    """`governance_alert` quando um repo de projeto tem `is_template=true` ou `PROTECTED_PATHS_ENFORCE≠true`.
+
+    Um alerta por transição (desligou → alerta; religou → registro), deduplicado pelas próprias Activities,
+    então reinícios não repetem o alerta. Só detecta: a TI pode ter desligado de propósito numa manutenção.
+    """
+    import time
+
+    if p.state in ("creating_repo", "setup_failed"):
+        return 0
+    now = time.monotonic()
+    if now - _switch_checked.get(p.id, float("-inf")) < SWITCH_CHECK_SECONDS:
+        return 0
+    _switch_checked[p.id] = now
+    full = repo_of(p)
+    off = _switches_off(github(), full)
+    recent = db.scalars(select(Activity).where(Activity.project_id == p.id,
+                                               Activity.kind.in_(("governance_alert", "protection_updated")))
+                        .order_by(Activity.at.desc(), Activity.id.desc()).limit(100)).all()
+    last: dict[str, bool] = {}
+    for a in recent:  # mais recente primeiro
+        sw = (a.details or {}).get("switch")
+        if sw and sw not in last:
+            last[sw] = bool((a.details or {}).get("off"))
+    alerts = 0
+    for sw, is_off in off.items():
+        if is_off and not last.get(sw, False):
+            alerts += 1
+            db.add(Activity(project_id=p.id, actor="github", kind="governance_alert", title=SWITCH_TITLES[sw],
+                            details={"switch": sw, "off": True, "url": f"https://github.com/{full}/settings"}))
+            log.warning("governance_alert: %s desligado em %s", sw, full)
+        elif not is_off and last.get(sw, False):
+            db.add(Activity(project_id=p.id, actor="github", kind="protection_updated", title=SWITCH_RESTORED,
+                            details={"switch": sw, "off": False}))
+    return alerts
+
+
+GOVERNANCE_FILES = (
+    ".github/workflows/ci.yml",
+    ".github/workflows/protected-paths.yml",
+    ".github/workflows/promotion-source.yml",
+    ".github/workflows/deploy-staging.yml",
+    ".github/workflows/deploy-prod.yml",
+    ".github/actions/databricks-deploy/action.yml",
+)
+WORKFLOWS_TITLE = "Regras de proteção desatualizadas — peça à TI para atualizar pelo fluxo normal"
+WORKFLOWS_RESTORED = "Regras de proteção iguais às do modelo"
+_workflow_checked: dict[str, float] = {}
+_template_cache: dict[str, Any] = {}
+
+
+def _governance_blobs(gh: Any, repo: str) -> dict[str, str] | None:
+    """Blob SHA dos arquivos de governança em main (None se o repo/branch não existir)."""
+    head = gitdata.ref_sha(gh, repo, "main")
+    if not head:
+        return None
+    entries = gitdata.tree_entries(gh, repo, head)
+    return {path: entries[path]["sha"] for path in GOVERNANCE_FILES if path in entries}
+
+
+def _template_blobs(gh: Any) -> dict[str, str] | None:
+    import time
+
+    from vibe_studio.github.setup import template_repo
+
+    tpl = template_repo()
+    if not tpl:
+        return None
+    now = time.monotonic()
+    cached = _template_cache.get(tpl)
+    if cached and now - cached[0] < SWITCH_CHECK_SECONDS:
+        return cached[1]
+    blobs = _governance_blobs(gh, tpl)
+    _template_cache[tpl] = (now, blobs)
+    return blobs
+
+
+def audit_workflows(db: Session, p: Project) -> int:
+    """Workflows/action de governança em main iguais (blob SHA) aos do main do template (VS_TEMPLATE_REPO).
+
+    A personalização do setup não toca em `.github/**`, então qualquer diferença é edição local ou template mais
+    novo. Divergiu → `governance_alert` com os arquivos em `details.files` (de novo só se a lista mudar);
+    igualou → `protection_updated`. Só detecta (o PR automático de atualização fica para a v1.1).
+    """
+    import time
+
+    if p.state in ("creating_repo", "setup_failed"):
+        return 0
+    now = time.monotonic()
+    if now - _workflow_checked.get(p.id, float("-inf")) < SWITCH_CHECK_SECONDS:
+        return 0
+    _workflow_checked[p.id] = now
+    gh = github()
+    expected = _template_blobs(gh)
+    if not expected:
+        return 0  # sem template configurado/legível: nada a comparar
+    actual = _governance_blobs(gh, repo_of(p)) or {}
+    diverged = sorted(path for path, sha in expected.items() if actual.get(path) != sha)
+    last = db.scalars(select(Activity).where(Activity.project_id == p.id,
+                                             Activity.kind.in_(("governance_alert", "protection_updated")))
+                      .order_by(Activity.at.desc(), Activity.id.desc()).limit(100)).all()
+    prev = next((a.details for a in last if (a.details or {}).get("switch") == "workflows"), None) or {}
+    prev_files = sorted(prev.get("files") or []) if prev.get("off") else []
+    if diverged and diverged != prev_files:
+        db.add(Activity(project_id=p.id, actor="github", kind="governance_alert", title=WORKFLOWS_TITLE,
+                        details={"switch": "workflows", "off": True, "files": diverged}))
+        log.warning("governance_alert: workflows divergentes do template em %s: %s", repo_of(p), diverged)
+        return 1
+    if not diverged and prev.get("off"):
+        db.add(Activity(project_id=p.id, actor="github", kind="protection_updated", title=WORKFLOWS_RESTORED,
+                        details={"switch": "workflows", "off": False, "files": []}))
+    return 0
 
 
 def audit_main(db: Session, p: Project) -> int:

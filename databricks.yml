@@ -13,6 +13,12 @@ bundle:
   name: vibe-studio
   databricks_cli_version: '>= 0.250.0'
 
+# build/app/app.yaml é gerado pelo instalador (scripts/install.sh) depois do build. Sem ele o runtime do
+# Apps falha com "No command to run": o deploy é recusado antes de enviar qualquer arquivo.
+experimental:
+  scripts:
+    predeploy: 'test -f build/app/app.yaml || { echo "ERRO - build/app/app.yaml ausente. Instale com scripts/install.sh (ele gera o app.yaml)." >&2; exit 1; }'
+
 sync:
   # Só o artefato vai para o workspace (build/ é ignorado pelo git).
   paths:

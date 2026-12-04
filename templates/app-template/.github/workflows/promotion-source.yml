@@ -24,11 +24,14 @@ concurrency:
   group: promotion-source-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+env:
+  # Repositório template (owner/nome). Ao criar o seu template a partir deste, troque o valor.
+  # O job NUNCA é pulado por `if` (job pulado conta como aprovado no ruleset); só aqui ele passa direto.
+  VS_TEMPLATE_REPO: OWNER/vibe-studio-app-template
+
 jobs:
   promotion-source:
     name: promotion-source
-    # No repositório template não há releases; o check vale nos repositórios de projeto.
-    if: ${{ !github.event.repository.is_template }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -39,7 +42,18 @@ jobs:
       HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
     steps:
+      - name: Escopo (repositório template ou de projeto)
+        id: escopo
+        run: |
+          if [[ "$REPO" == "$VS_TEMPLATE_REPO" ]]; then
+            echo "template=true" >> "$GITHUB_OUTPUT"
+            echo "Repositório template ($REPO): não há releases; check aprovado sem análise."
+          else
+            echo "template=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Origem é release/vN deste repositório
+        if: steps.escopo.outputs.template != 'true'
         run: |
           set -euo pipefail
           if [[ "$HEAD_REPO" != "$BASE_REPO" ]]; then
@@ -51,6 +65,7 @@ jobs:
           echo "Origem ok: ${HEAD_REF}"
 
       - name: Commit validado em staging pelo pipeline oficial
+        if: steps.escopo.outputs.template != 'true'
         run: |
           set -euo pipefail
           python3 <<'PY'

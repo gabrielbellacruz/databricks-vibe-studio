@@ -134,7 +134,29 @@ toque esses arquivos, inclusive os da TI. Nesse modo, mudanças de governança e
 repositório desligue temporariamente `PROTECTED_PATHS_ENFORCE`, o que fica registrado no GitHub. É mais
 um motivo para usar 1 revisão em produção.
 
+**Não rode o `terraform/` do repositório de um app** criado pela plataforma: na v1 ele diverge do pool de SPs de
+deploy e cria recursos duplicados (veja [CONFIGURACAO.md](CONFIGURACAO.md#2-repositório-template)).
+
 Para mudar o padrão de **todos os apps novos**, altere o [repositório template](CONFIGURACAO.md#2-repositório-template).
+
+## Atualizar as regras de proteção de projetos existentes
+
+Quando o template muda os workflows de governança (`.github/workflows/ci.yml`, `deploy-staging.yml`,
+`deploy-prod.yml`, `protected-paths.yml`, `promotion-source.yml`) ou a action `.github/actions/databricks-deploy`,
+os repositórios de projeto já criados **não** são atualizados sozinhos.
+Na v1, a TI atualiza cada repositório pelo fluxo normal, **nunca direto em `main`**:
+
+1. Faça o commit dos workflows novos numa branch `feature/vN` do projeto, partindo da `release/vN` atual.
+2. Abra o PR para `release/vN`. Ele passa pela revisão de code owner (time de revisão técnica) e pelos checks.
+3. O merge implanta no ambiente de teste. O negócio aprova na plataforma, e a promoção para `main` e produção
+   segue como qualquer versão.
+
+Se não houver um ciclo aberto, peça ao maker para enviar uma versão para revisão (isso cria `feature/vN` e
+`release/vN`) e inclua os workflows nesse PR. Com `VS_RELEASE_REQUIRED_REVIEWS=0` (só testes), o
+`protected-paths` bloqueia esse PR ([arquivos protegidos](#arquivos-protegidos-e-mudanças-de-governança)).
+
+A plataforma detecta quando algum desses arquivos do repositório difere do template e mostra no projeto o
+aviso **"Regras de proteção desatualizadas — peça à TI para atualizar pelo fluxo normal"**.
 
 ## Dependências e Dependabot
 

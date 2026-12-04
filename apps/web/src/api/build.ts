@@ -89,6 +89,8 @@ export interface TurnView {
   previewStatus: string | null;
   error: { title: string; detail?: string } | null;
   done: boolean;
+  /** O último evento foi um assistant_delta (deltas seguidos são pedaços do mesmo texto). */
+  lastWasDelta?: boolean;
 }
 
 export const emptyTurnView: TurnView = {
@@ -112,13 +114,20 @@ export function reduceTurnEvents(prev: TurnView, events: TurnEvent[]): TurnView 
   let v = prev;
   for (const e of events) {
     const d = (e.data ?? {}) as Data;
+    const prevWasDelta = !!v.lastWasDelta;
+    v = { ...v, lastWasDelta: e.type === "assistant_delta" };
     switch (e.type) {
       case "status":
         v = { ...v, status: (str(d, "status") as TurnStatus) || v.status, statusLabel: str(d, "label") || v.statusLabel };
         break;
-      case "assistant_delta":
-        v = { ...v, draftText: v.draftText + (v.draftText && !v.draftText.endsWith("\n") ? "\n\n" : "") + str(d, "text") };
+      case "assistant_delta": {
+        // O backend agrupa o streaming em pedaços (≥0,25 s ou ≥120 caracteres), que podem cortar uma
+        // palavra ao meio: deltas seguidos são concatenados sem nada entre eles. Só abrimos um novo
+        // parágrafo quando outro evento (ex.: uma ferramenta) veio entre duas narrações.
+        const sep = !prevWasDelta && v.draftText && !v.draftText.endsWith("\n") ? "\n\n" : "";
+        v = { ...v, draftText: v.draftText + sep + str(d, "text") };
         break;
+      }
       case "assistant_message":
         v = { ...v, finalText: str(d, "content") };
         break;
@@ -282,8 +291,18 @@ export function usePreview(projectId: string) {
       if (res.response.status === 404) return null; // prévia nunca criada
       return unwrap(res);
     },
-    refetchInterval: (q) => (isDeploying(q.state.data) ? 3_000 : false),
+    // Implantando: acompanha a cada 3 s. Pronta: "batimento" a cada 10 min enquanto a aba está visível —
+    // o backend só registra uso (last_viewed_at) em GET /preview e desliga prévias ociosas há 2 h
+    // (VS_PREVIEW_IDLE_HOURS); sem isso, quem usa só o iframe teria a prévia desligada no meio do uso.
+    // (O react-query não repete com a aba em segundo plano: refetchIntervalInBackground=false.)
+    refetchInterval: (q) => previewPollInterval(q.state.data),
   });
+}
+
+export const PREVIEW_HEARTBEAT_MS = 10 * 60_000;
+export function previewPollInterval(d: Deployment | null | undefined): number | false {
+  if (isDeploying(d)) return 3_000;
+  return d?.status === "ready" ? PREVIEW_HEARTBEAT_MS : false;
 }
 
 export function useRefreshPreview(projectId: string) {

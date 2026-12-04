@@ -14,7 +14,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import sqlglot
 import yaml
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 from vibe_studio.redaction import redact_text
 
@@ -28,8 +31,42 @@ _FORBIDDEN_SQL = re.compile(
     r"OPTIMIZE|VACUUM|REFRESH|MSCK|LOAD|PUT|REMOVE|RESTORE|CLONE|UNDROP)\b",
     re.IGNORECASE,
 )
-_TABLE_REF = re.compile(r"\b(?:FROM|JOIN)\s+((?:`[^`]+`|[A-Za-z0-9_]+)(?:\.(?:`[^`]+`|[A-Za-z0-9_]+)){2})",
-                        re.IGNORECASE)
+# D1 (desafio do QA): a allowlist de tabelas usa um parser (sqlglot, dialeto databricks), não regex.
+# Funções: ALLOWLIST (nomes normalizados do sqlglot + funções do Databricks que ele não conhece). Qualquer outra
+# — read_files, IDENTIFIER, http_request, ai_query, remote_query, secret, funções de tabela… — é recusada.
+SQL_DIALECT = "databricks"
+ALLOWED_FUNCTIONS = frozenset({
+    # agregação
+    "SUM", "COUNT", "AVG", "MIN", "MAX", "COUNT_IF", "ANY_VALUE", "APPROX_DISTINCT", "APPROX_QUANTILE", "ARG_MAX",
+    "ARG_MIN", "ARRAY_AGG", "ARRAY_UNIQUE_AGG", "CORR", "FIRST", "LAST", "LOGICAL_AND", "LOGICAL_OR", "MEDIAN",
+    "MODE", "QUANTILE", "STDDEV", "STDDEV_POP", "STDDEV_SAMP", "VARIANCE",
+    # janela
+    "ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD", "FIRST_VALUE",
+    "LAST_VALUE",
+    # condicionais e tipos
+    "CASE", "IF", "COALESCE", "NULLIF", "NANVL", "GREATEST", "LEAST", "CAST", "TRY_CAST", "TYPEOF",
+    # matemática
+    "ABS", "CEIL", "FLOOR", "ROUND", "SQRT", "POWER", "EXP", "LN", "LOG", "SIGN", "RAND", "WIDTH_BUCKET",
+    "SAFE_ADD", "SAFE_DIVIDE", "MOD",
+    # datas
+    "CURRENT_DATE", "CURRENT_TIMESTAMP", "CURRENT_TIMEZONE", "DATE_TRUNC", "TIMESTAMP_TRUNC", "DATEDIFF",
+    "TIMESTAMPDIFF", "TS_OR_DS_ADD", "TS_OR_DS_TO_DATE", "ADD_MONTHS", "MONTHS_BETWEEN", "LAST_DAY", "EXTRACT",
+    "YEAR", "QUARTER", "MONTH", "DAY", "HOUR", "MINUTE", "DAY_OF_WEEK", "WEEK_OF_YEAR", "DAYNAME", "MONTHNAME",
+    "DATE_FROM_UNIX_DATE", "STR_TO_UNIX", "UNIX_TO_STR", "TIME_STR_TO_TIME", "TIME_TO_STR", "TO_CHAR",
+    "TO_NUMBER",
+    # texto
+    "CONCAT", "CONCAT_WS", "LOWER", "UPPER", "TRIM", "SUBSTRING", "LEFT", "RIGHT", "LENGTH", "REPLACE",
+    "REGEXP_REPLACE", "REGEXP_EXTRACT", "REGEXP_SPLIT", "PAD", "INITCAP", "STR_POSITION", "REPEAT", "REVERSE",
+    "STARTS_WITH", "ENDS_WITH", "CONTAINS", "FORMAT", "ASCII", "CHR", "OVERLAY", "MD5", "SHA2", "HEX",
+    "TO_BASE64",
+    # arrays, structs e JSON (escalares; EXPLODE só em LATERAL VIEW/projeção)
+    "ARRAY", "ARRAY_CONTAINS", "ARRAY_DISTINCT", "ARRAY_SIZE", "ARRAY_TO_STRING", "FLATTEN", "FILTER",
+    "TRANSFORM", "REDUCE", "STRUCT", "VAR_MAP", "EXPLODE", "FROM_JSON", "JSON_EXTRACT_SCALAR", "JSON_FORMAT",
+    "GENERATE_SERIES", "UUID",
+    # funções do Databricks que o sqlglot não tipa (Anonymous), revisadas uma a uma
+    "BIN", "BROUND", "BTRIM", "DATE_PART", "DIV0", "FORMAT_NUMBER", "ISNOTNULL", "ISNULL", "MAKE_DATE",
+    "NULLIFZERO", "TIMESTAMP_MILLIS", "TRY_TO_NUMBER", "ZEROIFNULL",
+})
 
 
 def _strip_sql(sql: str) -> str:
@@ -41,8 +78,49 @@ def _strip_sql(sql: str) -> str:
     return sql
 
 
+def _function_name(f: exp.Func) -> str:
+    return (f.name if isinstance(f, exp.Anonymous) else f.sql_name()).upper()
+
+
+def _parsed_problems(sql: str, allowed: set[str]) -> list[str]:
+    """Checagem estrutural: um único SELECT/WITH, só tabelas da allowlist (nome completo), só funções permitidas.
+
+    Em caso de dúvida, recusa: erro de parse, função de tabela, nome com 1–2 partes que não é CTE, função
+    desconhecida. Nomes de 1–2 partes não são resolvidos contra um catálogo/schema padrão: o padrão de execução
+    do warehouse do app pode não ser o da área, e a resolução errada seria um desvio da allowlist.
+    """
+    try:
+        statements = [st for st in sqlglot.parse(sql, read=SQL_DIALECT) if st is not None]
+    except SqlglotError as e:
+        return [f"não consegui analisar a consulta ({str(e).splitlines()[0][:120]}); reescreva com SQL simples"]
+    if len(statements) != 1:
+        return ["use um único comando por arquivo"]
+    tree = statements[0]
+    if not isinstance(tree, exp.Query):
+        return ["a consulta deve ser um SELECT (ou WITH … SELECT)"]
+    problems: list[str] = []
+    ctes = {(c.alias_or_name or "").lower() for c in tree.find_all(exp.CTE)}
+    for t in tree.find_all(exp.Table):
+        if not isinstance(t.this, exp.Identifier):
+            fn = _function_name(t.this) if isinstance(t.this, exp.Func) else type(t.this).__name__
+            problems.append(f"funções de tabela não são permitidas ({fn}); leia só as tabelas escolhidas para o app")
+            continue
+        parts = [p for p in (t.catalog, t.db, t.name) if p]
+        if len(parts) == 1 and parts[0].lower() in ctes:
+            continue  # referência a um CTE (WITH x AS …)
+        name = ".".join(parts)
+        if len(parts) != 3:
+            problems.append(f"use o nome completo catálogo.schema.tabela em vez de {name}")
+        elif name.lower() not in allowed:
+            problems.append(f"a tabela {name} não está entre os dados escolhidos para o app")
+    for fn in sorted({_function_name(f) for f in tree.find_all(exp.Func)} - ALLOWED_FUNCTIONS):
+        problems.append(f"a função {fn.lower()} não é permitida nas consultas do app")
+    return problems
+
+
 def sql_problems(sql: str, allowed_tables: set[str] | None = None) -> list[str]:
-    """Problemas de uma consulta: somente leitura, um comando, tabelas permitidas (nome completo)."""
+    """Problemas de uma consulta: somente leitura, um comando, só tabelas escolhidas (nome completo) e só funções
+    permitidas. `allowed_tables=None` só para análise sem projeto; o agente sempre passa o conjunto (vazio = nenhuma)."""
     problems: list[str] = []
     body = _strip_sql(sql).strip()
     if not body:
@@ -54,13 +132,13 @@ def sql_problems(sql: str, allowed_tables: set[str] | None = None) -> list[str]:
     m = _FORBIDDEN_SQL.search(body)
     if m:
         problems.append(f"comando não permitido em consulta somente leitura: {m.group(1).upper()}")
-    if allowed_tables is not None:
-        allowed = {t.lower().replace("`", "") for t in allowed_tables}
-        for ref in _TABLE_REF.findall(body):
-            name = ref.replace("`", "").lower()
-            if name not in allowed:
-                problems.append(f"a tabela {ref} não está entre os dados escolhidos para o app")
-    return problems
+    if problems:
+        return problems
+    allowed = {t.lower().replace("`", "") for t in (allowed_tables or set())}
+    parsed = _parsed_problems(sql, allowed)
+    if allowed_tables is None:  # sem projeto: só a estrutura (tabelas não são conferidas)
+        parsed = [p for p in parsed if "não está entre os dados" not in p]
+    return problems + parsed
 
 
 def query_key(path: str) -> str | None:

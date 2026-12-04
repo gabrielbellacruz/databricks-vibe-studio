@@ -55,3 +55,20 @@ export function errorMessage(err: unknown): UiError {
   if (err instanceof Error) return { title: "Não foi possível concluir a ação.", detail: err.message };
   return { title: "Não foi possível concluir a ação." };
 }
+
+/**
+ * Erro de um campo do corpo: `errors[].field` do 422 ou, para códigos sem `field` que se referem a um
+ * campo conhecido (ex.: 409 `slug_taken` → `slug`), o `detail` do Problem.
+ */
+const CODE_FIELD: Record<string, string> = { slug_taken: "slug" };
+export function fieldError(err: unknown, field: string): string | undefined {
+  if (!(err instanceof ApiError)) return undefined;
+  const byField = err.problem?.errors?.find((e) => e.field === field)?.message;
+  if (byField) return byField;
+  return CODE_FIELD[err.code] === field ? (err.detail ?? err.message) : undefined;
+}
+export function errorFields(err: unknown): string[] {
+  if (!(err instanceof ApiError)) return [];
+  const fields = (err.problem?.errors ?? []).map((e) => e.field).filter((f): f is string => !!f);
+  return CODE_FIELD[err.code] ? [...fields, CODE_FIELD[err.code]] : fields;
+}

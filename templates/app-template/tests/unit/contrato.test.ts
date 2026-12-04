@@ -146,6 +146,35 @@ describe('config/queries', () => {
   });
 });
 
+describe('dados com a permissão do usuário (D1)', () => {
+  test('toda consulta em config/queries roda em nome do usuário (.obo.sql)', () => {
+    const consultas = readdirSync(path.join(raiz, 'config/queries')).filter((f) => f.endsWith('.sql'));
+    for (const arquivo of consultas) expect(arquivo).toMatch(/\.obo\.sql$/);
+  });
+
+  const arquivosServidor = (dir: string): string[] =>
+    readdirSync(path.join(raiz, dir), { withFileTypes: true }).flatMap((e) => {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) return arquivosServidor(rel);
+      return /\.(ts|tsx|js|mjs)$/.test(e.name) && !/\.test\./.test(e.name) ? [rel] : [];
+    });
+
+  test.each(arquivosServidor('server'))('%s não consulta dados com a identidade do app', (arquivo) => {
+    const linhas = ler(arquivo).split('\n');
+    // Execução de SQL direta (fora do AppKit) usa o service principal do app: proibida.
+    const direto = /statementExecution|executeStatement|sql\/statements|getWorkspaceClient\(/;
+    // analytics.query só dentro de um escopo do usuário: appkit.asUser(req)... ou kit.analytics (run).
+    const consulta = /\.analytics\.query\(/;
+    const doUsuario = /asUser\(|\bkit\.analytics\.query\(/;
+    linhas.forEach((linha, i) => {
+      expect({ linha: i + 1, direto: direto.test(linha) }).toEqual({ linha: i + 1, direto: false });
+      if (consulta.test(linha)) {
+        expect({ linha: i + 1, doUsuario: doUsuario.test(linha) }).toEqual({ linha: i + 1, doUsuario: true });
+      }
+    });
+  });
+});
+
 describe('segurança do repositório', () => {
   test('nenhum segredo versionado em arquivos de configuração', () => {
     const arquivos = ['app.yaml', 'databricks.yml', 'vibe.project.json', 'config/data-sources.json'];
@@ -226,6 +255,28 @@ describe('workflows de CI/CD', () => {
     expect(texto).not.toMatch(/secrets\./);
     expect(texto).toMatch(/deploy-staging\.yml/);
     expect(texto).toMatch(/15368/);
+  });
+
+  test.each(['protected-paths.yml', 'promotion-source.yml'])(
+    '%s: job obrigatório nunca é pulado por if (job pulado conta como aprovado)',
+    (nome) => {
+      const wf = parse(ler(`.github/workflows/${nome}`)) as {
+        env?: Record<string, string>;
+        jobs: Record<string, { if?: string }>;
+      };
+      for (const job of Object.values(wf.jobs)) expect(job.if).toBeUndefined();
+      expect(wf.env?.VS_TEMPLATE_REPO).toMatch(/^[\w.-]+\/[\w.-]+$/);
+      const texto = ler(`.github/workflows/${nome}`);
+      expect(texto).not.toMatch(/is_template/);
+      expect(texto).not.toMatch(/PROTECTED_PATHS_ENFORCE/);
+    }
+  );
+
+  test('deploy de prod só implanta commit vindo de release/vN, mesmo em execução manual', () => {
+    const wf = parse(ler('.github/workflows/deploy-prod.yml')) as { jobs: Record<string, { if?: string }> };
+    const condicao = wf.jobs.deploy.if ?? '';
+    expect(condicao).toContain("needs.origem.outputs.release != ''");
+    expect(condicao).not.toMatch(/workflow_dispatch/);
   });
 
   test('deploys usam GitHub Environments staging e prod', () => {

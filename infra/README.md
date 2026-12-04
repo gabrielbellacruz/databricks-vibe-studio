@@ -19,7 +19,8 @@
    marque como *template* e crie a event policy de `pull_request_target` (veja `templates/app-template/terraform/README.md`).
 3. **GitHub App** (recomendado) instalado na org, ou PAT fine-grained. Grave a chave/token no secret scope:
    `databricks secrets put-secret vibe-studio github-token -p <perfil>`.
-4. **Pool de SPs de deploy**: `cd infra/terraform && terraform apply`. Copie as saídas para `scripts/instalacao.env`.
+4. **Pool de SPs de deploy**: `cd infra/terraform && terraform apply`. Use **estado remoto** antes do
+   primeiro apply (`backend.tf.example` → `backend.tf`, S3 com lock nativo); o estado local some com a máquina. Copie as saídas para `scripts/instalacao.env`.
    Se o grupo `users` não tiver `CAN_USE` no warehouse de staging/prod, conceda a cada SP do pool (no
    workspace do seu ambiente), sem substituir o ACL:
    `databricks permissions update warehouses <id> -p <perfil> --json '{"access_control_list":[{"service_principal_name":"<appId>","permission_level":"CAN_USE"}]}'`
