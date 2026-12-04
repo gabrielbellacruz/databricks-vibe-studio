@@ -33,7 +33,7 @@ def create_area(body: AreaCreate, user: CurrentUser = User, db: Session = DB) ->
         raise ApiError(403, "forbidden_role", "Sem permissão",
                        "Só administradores da plataforma podem criar áreas.")
     if db.scalar(select(Area.id).where(Area.slug == body.slug)):
-        raise conflict("slug_taken", "Identificador já em uso", f"Já existe uma área \"{body.slug}\".")
+        raise conflict("slug_taken", "Identificador já em uso", f"Já existe uma área \"{body.slug}\".", field="slug")
     _check_review_team(body.github_owner, body.tech_review_team)
     warnings = check_area_hosts(body.staging_workspace_host, body.prod_workspace_host)
     check_area_warehouses(body.staging_workspace_host, body.staging_warehouse_id, body.prod_workspace_host,

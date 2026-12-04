@@ -81,3 +81,16 @@ test("plano Free: 422 de visibilidade abre as opções avançadas e mostra o err
   await user.click(screen.getByRole("button", { name: /Criar projeto/ }));
   expect(await screen.findByText(/Plano Free: escolha Público/)).toBeVisible();
 });
+
+test("identificador de projeto repetido (409 slug_taken, sem field) abre as opções avançadas e marca o campo", async () => {
+  const user = userEvent.setup();
+  renderApp("/areas/area-comercial/novo-projeto");
+  await user.type(await screen.findByLabelText("Nome do app"), "Painel de Vendas"); // slug "painel-de-vendas"
+  await screen.findByRole("radio", { name: /App de dados padrão/ });
+  await user.click(screen.getByText("Opções avançadas"));
+  await user.clear(screen.getByLabelText("Identificador do projeto"));
+  await user.type(screen.getByLabelText("Identificador do projeto"), "painel-vendas"); // já existe no mock
+  await user.click(screen.getByText("Opções avançadas")); // fecha a seção
+  await user.click(screen.getByRole("button", { name: /Criar projeto/ }));
+  expect(await screen.findByText(/Já existe um projeto com o identificador "painel-vendas"/, { selector: "p.text-xs" })).toBeVisible();
+});

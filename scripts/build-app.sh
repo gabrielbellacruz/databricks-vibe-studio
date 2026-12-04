@@ -47,3 +47,5 @@ if grep -rIlE 'dapi[0-9a-f]{32}|gh[pousr]_[A-Za-z0-9]{30,}|-----BEGIN [A-Z ]*PRI
   echo "ERRO: possível segredo no artefato"; exit 1
 fi
 echo "OK: $(du -sh "$saida" | cut -f1) em $saida"
+echo "Atenção: build/app ainda não tem app.yaml. Ele é gerado por scripts/install.sh; um 'databricks bundle deploy'"
+echo "manual antes disso é recusado pelo hook predeploy do databricks.yml."

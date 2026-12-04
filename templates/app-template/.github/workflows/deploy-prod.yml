@@ -47,9 +47,10 @@ jobs:
   deploy:
     name: deploy-prod
     needs: origem
-    # Só implanta merges de release/vN (ou execução manual). Commits de configuração em main
-    # (ex.: personalização inicial do repositório) não vão para produção.
-    if: needs.origem.outputs.release != '' || github.event_name == 'workflow_dispatch'
+    # Só implanta commits que vieram de um PR release/vN → main, inclusive em execução manual
+    # (workflow_dispatch): um dispatch em main com o commit de personalização inicial NÃO vai para
+    # produção. Para repetir um deploy que falhou, use "Re-run" do run original (event=push).
+    if: needs.origem.outputs.release != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:

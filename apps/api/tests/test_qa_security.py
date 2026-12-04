@@ -263,3 +263,66 @@ def test_delete_area_rules(api, project):
                                ).status_code == 409  # slug reservado
     r = api.as_(ADMIN).post("/api/projects", json={"areaId": empty, "name": "Novo"})
     assert r.status_code == 422
+
+
+# --- D1 (desafio): allowlist de tabelas/funções do add_query não é contornável -----------------------
+
+SQL_ALLOWED = {"main.vendas.pedidos"}
+SQL_CASES = [
+    ("SELECT * FROM rh.salarios", False), ("SELECT * FROM salarios", False),
+    ("SELECT * FROM read_files('/Volumes/main/rh/arquivos/x.csv')", False),
+    ("SELECT * FROM IDENTIFIER('main.rh.salarios')", False),
+    ("SELECT * FROM system.information_schema.tables", False),
+    ("SELECT * FROM (SELECT * FROM main.rh.salarios) t", False),
+    ("SELECT * FROM main.vendas.pedidos WHERE id IN (SELECT id FROM main.rh.salarios)", False),
+    ("SELECT * FROM main.rh./**/salarios", False), ("EXPLAIN SELECT 1", False),
+    ("SELECT ai_query('modelo', 'oi') FROM main.vendas.pedidos", False),
+    ("SELECT http_request(conn => 'x', method => 'GET', path => '/') FROM main.vendas.pedidos", False),
+    ("SELECT * FROM main.vendas.pedidos p JOIN rh.salarios s ON 1=1", False),
+    ("SELECT * FROM main.vendas.pedidos, rh.salarios", False), ("VALUES (1)", False),
+    ("TABLE main.rh.salarios", False),
+    ("WITH salarios AS (SELECT * FROM main.rh.salarios) SELECT * FROM salarios", False),
+    ("SELECT main.rh.minha_udf(x) FROM main.vendas.pedidos", False),
+    # legítimas continuam aceitas
+    ("select * from main.vendas.pedidos", True),
+    ("SELECT `regiao`, SUM(valor) AS t FROM `main`.`vendas`.`pedidos` GROUP BY 1", True),
+    ("WITH a AS (SELECT regiao FROM main.vendas.pedidos) SELECT * FROM a", True),
+    ("SELECT * FROM main.vendas.pedidos LATERAL VIEW explode(array(1)) t AS x", True),
+    ("SELECT date_trunc('day', ts) d, count(*) c FROM main.vendas.pedidos GROUP BY 1", True),
+    ("SELECT * FROM main.vendas.pedidos WHERE regiao = :regiao", True),
+    ("SELECT * FROM MAIN.VENDAS.PEDIDOS", True),
+]
+
+
+@pytest.mark.parametrize("sql,ok", SQL_CASES)
+def test_sql_allowlist_cannot_be_bypassed(sql, ok):
+    from vibe_studio.agent import checks
+
+    problems = checks.sql_problems(sql, SQL_ALLOWED)
+    assert (not problems) is ok, (sql, problems)
+
+
+# --- C4: justificativas não podem ser só espaços ---------------------------------------------------
+
+def test_override_and_rejection_require_real_justification(api, project):
+    from test_github import edit_draft, gh, publish, sync
+
+    pid, full = project["id"], f"acme/{project['slug']}"
+    edit_draft(pid, {"client/src/App.tsx": b"export const v = 42;\n"})
+    assert publish(api, pid, who=ADMIN).status_code == 202  # o admin publica → precisa de override para aprovar
+    wait()
+    pr = gh().repo(full).pulls[-1]["number"]
+    gh().review(full, pr, "APPROVED")
+    gh().merge(full, pr)
+    sync(api, pid)
+    assert sync(api, pid)["state"] == "in_business_review"
+    url = f"/api/projects/{pid}/approvals"
+    for comment in ("   ", "curta", "  123456789  "):  # após strip, < 10 caracteres
+        r = api.as_(ADMIN).post(url, json={"decision": "approved", "adminOverride": True, "comment": comment})
+        assert r.status_code == 422 and r.json()["errors"][0]["field"] == "comment", (comment, r.text[:200])
+    for comment in ("", "   ", "\n\t "):
+        r = api.as_(APPROVER).post(url, json={"decision": "rejected", "comment": comment})
+        assert r.status_code == 422 and r.json()["errors"][0]["field"] == "comment", (repr(comment), r.text[:200])
+    r = api.as_(ADMIN).post(url, json={"decision": "approved", "adminOverride": True,
+                                       "comment": "  Urgência regulatória  "})
+    assert r.status_code == 202 and r.json()["approval"]["adminOverride"] is True

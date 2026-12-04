@@ -42,11 +42,6 @@ variable "github_oidc_ids" {
   default = null
 }
 
-variable "manage_github_environments" {
-  description = "Cria/atualiza os GitHub Environments (staging/prod), branch policies e variáveis do deploy."
-  type        = bool
-  default     = true
-}
 
 variable "staging" {
   description = "Workspace do ambiente de teste (staging)."

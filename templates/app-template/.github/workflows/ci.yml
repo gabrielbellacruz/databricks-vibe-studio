@@ -32,11 +32,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.head_ref || github.ref_name }}
+          # Repositório template (owner/nome), fixo no workflow code-owned: não depende de is_template,
+          # que qualquer admin do repo pode ligar. Ao criar o seu template, troque o valor.
+          VS_TEMPLATE_REPO: OWNER/vibe-studio-app-template
         run: |
           set -euo pipefail
           # No repositório template o placeholder é esperado; em repositórios de projeto ele
           # precisa ter sido substituído, senão o GitHub ignora a linha e a revisão da TI some.
-          if [[ "$(gh api "repos/$REPO" --jq .is_template)" == "true" ]]; then
+          if [[ "$REPO" == "$VS_TEMPLATE_REPO" ]]; then
             echo "Repositório template: placeholder @OWNER/TECH-TEAM permitido."
             exit 0
           fi

@@ -272,7 +272,7 @@ def test_provisioner_creates_app_uploads_and_deploys(api, real, fake):
         d = s.get(Deployment, dep)
         assert d.status == "ready" and d.url == f"https://{slug}-dev-123.aws.databricksapps.com"
         assert d.message == "Prévia pronta" and d.finished_at is not None
-    root = f"/Workspace/Shared/vibe-studio/comercial/{slug}/dev/src"
+    root = f"/Workspace/Users/sp-plataforma/vibe-studio/comercial/{slug}/dev/src"  # D3: home do SP, não /Shared
     assert f"{root}/client/src/App.tsx" in fake.uploads and f"{root}/config/data-sources.json" in fake.uploads
     assert json.loads(fake.uploads[f"{root}/config/data-sources.json"])["warehouseId"] == "wh-sls"
     kinds = [c[0] for c in fake.calls]
@@ -325,6 +325,11 @@ def test_idle_previews_are_stopped_and_archive_stops(api, real, fake):
     pid = real["id"]
     dep = _request(pid)
     wait()
+    assert provisioner.stop_idle(timedelta(hours=2)) == 0
+    with dbs.session_scope() as s:
+        s.get(Deployment, dep).last_viewed_at = utcnow() - timedelta(hours=3)
+    # F-2: o GET /preview que a UI faz a cada 10 min com a prévia aberta conta como uso
+    assert api.as_(MAKER).get(f"/api/projects/{pid}/preview").status_code == 200
     assert provisioner.stop_idle(timedelta(hours=2)) == 0
     with dbs.session_scope() as s:
         s.get(Deployment, dep).last_viewed_at = utcnow() - timedelta(hours=3)
@@ -521,3 +526,41 @@ def test_area_rejects_nonexistent_warehouse(api, area, fake, monkeypatch):
                                                   "plataforma não tem permissão para vê-lo. Confira o ID com a TI.")
     fake.warehouses.get = wh_get
     assert "warnings" not in api.patch(f"/api/areas/{area['id']}", json={"defaultWarehouseId": "wh-sls"}).json()
+
+
+
+def test_workspace_root_defaults_to_sp_home_and_health_flags_open_acl(api, fake, monkeypatch):
+    """D3: raiz padrão no home do SP; ACL com users/account users → health degraded (+ log); sem acesso → skipped."""
+    from vibe_studio.api import system
+    from vibe_studio.preview import provisioner as prov
+
+    assert prov.workspace_root() == "/Workspace/Users/sp-plataforma/vibe-studio"
+    monkeypatch.setenv("VS_WORKSPACE_ROOT", "/Workspace/Shared/vibe-studio/")
+    get_settings.cache_clear()
+    assert prov.workspace_root() == "/Workspace/Shared/vibe-studio"
+    monkeypatch.setattr(get_settings(), "simulate_integrations", False)
+    monkeypatch.setattr(system, "_obo_check", lambda: "ok")
+
+    acl: list = []
+    monkeypatch.setattr(fake.workspace, "get_status", lambda path: NS(object_id=42), raising=False)
+    fake.permissions = NS(get=lambda kind, oid: NS(access_control_list=acl))
+
+    def health():
+        system._root_cache.clear()
+        return api.get("/api/health").json()
+
+    acl[:] = [NS(group_name="admins"), NS(group_name=None)]
+    h = health()
+    assert h["checks"]["workspaceRoot"] == "ok" and h["status"] == "ok"
+    acl.append(NS(group_name="users"))  # herdado de /Workspace/Shared
+    h = health()
+    assert h["checks"]["workspaceRoot"] == "error" and h["status"] == "degraded"
+    acl[-1] = NS(group_name="account users")
+    assert health()["checks"]["workspaceRoot"] == "error"
+
+    def boom(path):
+        raise PermissionError("sem acesso")
+
+    monkeypatch.setattr(fake.workspace, "get_status", boom, raising=False)  # sem ler a ACL → skipped
+    h = health()
+    assert h["checks"]["workspaceRoot"] == "skipped" and h["status"] == "ok"

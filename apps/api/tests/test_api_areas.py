@@ -22,6 +22,7 @@ def test_only_platform_admin_creates_area(api):
     assert body["myRoles"] == ["admin"] and r.headers["location"] == f"/api/areas/{body['id']}"
     r = api.post("/api/areas", json={"name": "Outra", "slug": "financeiro", "githubOwner": "acme"})
     assert r.status_code == 409 and r.json()["code"] == "slug_taken"
+    assert [e["field"] for e in r.json()["errors"]] == ["slug"]  # contrato §8: a UI marca o campo
 
 
 def test_area_validation_errors_are_problem_json(api):
@@ -92,3 +93,17 @@ def test_validation_messages_in_portuguese(api, area):
     assert all(not any(w in m for w in ("value is", "Field required", "should")) for m in by_field.values())
     r = api.get("/api/projects?limit=0")
     assert r.json()["errors"][0] == {"field": "limit", "message": "Use um valor a partir de 1."}
+
+
+def test_area_host_null_means_platform_workspace(api):
+    """Contrato: stagingWorkspaceHost/prodWorkspaceHost aceitam null (= workspace da plataforma)."""
+    r = api.post("/api/areas", json={"name": "Nula", "slug": "nula", "githubOwner": "acme",
+                                     "prodWorkspaceHost": None, "stagingWorkspaceHost": None})
+    body = assert_contract(r, "/areas", "post")
+    assert body.get("prodWorkspaceHost") is None and body.get("stagingWorkspaceHost") is None  # ausente = plataforma
+    r = api.patch(f"/api/areas/{body['id']}", json={"prodWorkspaceHost": "https://dbc-x.cloud.databricks.com",
+                                                   "prodWarehouseId": "wh-x"})
+    assert r.status_code == 200
+    r = api.patch(f"/api/areas/{body['id']}", json={"prodWorkspaceHost": None, "prodWarehouseId": None})
+    out = assert_contract(r, "/areas/{areaId}", "patch")
+    assert out.get("prodWorkspaceHost") is None and "prodWarehouseId" not in out

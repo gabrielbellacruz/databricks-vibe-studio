@@ -181,8 +181,9 @@ def _ensure_repo(gh: Any, template: str, owner: str, slug: str, info: dict[str, 
     if repo is not None:
         tpl = ((repo.get("template_repository") or {}).get("full_name") or "").lower()
         if tpl != template.lower():
-            raise ApiError(409, "slug_taken", "Já existe um repositório com esse nome",
-                           f"O repositório {full} já existe e não foi criado pelo Vibe Studio. Escolha outro nome.")
+            detail = f"O repositório {full} já existe e não foi criado pelo Vibe Studio. Escolha outro nome."
+            raise ApiError(409, "slug_taken", "Já existe um repositório com esse nome", detail,
+                           errors=[{"field": "slug", "message": detail}])
         return repo  # retry: reaproveita
     body = {"owner": owner, "name": slug, "private": info["visibility"] != "public", "include_all_branches": False,
             "description": f"{info['name']} — app criado com o Databricks Vibe Studio"[:350]}

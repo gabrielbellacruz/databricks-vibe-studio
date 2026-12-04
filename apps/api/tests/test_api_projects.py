@@ -58,6 +58,7 @@ def test_slug_uniqueness(api, area):
     assert (s1, s2) == ("vendas", "vendas-2")
     r = mk.post("/api/projects", json={"areaId": area["id"], "name": "Xis", "slug": "vendas"})
     assert r.status_code == 409 and r.json()["code"] == "slug_taken"
+    assert [e["field"] for e in r.json()["errors"]] == ["slug"]
     s3 = mk.post("/api/projects", json={"areaId": area["id"], "name": "2024 relatório"}).json()["project"]["slug"]
     assert s3 == "app-2024-relatorio"
     wait()

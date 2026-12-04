@@ -60,6 +60,23 @@ comprometer a plataforma seria comprometer a conta. Por isso:
   instrução. O assistente não tem rede, shell nem acesso a segredos.
 - **Modos de desenvolvimento** (`VS_AUTH_MODE=dev`, simulação) são recusados dentro do Databricks Apps.
 
+## Riscos tratados na revisão de segurança da v1
+
+Achados da revisão de segurança (severidade média), corrigidos e retestados no ambiente real:
+
+| # | Risco | Correção |
+|---|---|---|
+| D1 | A checagem das consultas SQL do assistente reconhecia só nomes de tabela com 3 partes | **Corrigido, validado em teste e no ambiente real.** Nomes curtos, `IDENTIFIER(...)`, `read_files(...)` e funções de rede ou de IA são recusados. Só passam tabelas da escolha de dados |
+| D2 | Marcar o repositório de um app como *template*, ou desligar `PROTECTED_PATHS_ENFORCE`, fazia os checks de governança serem pulados | **Corrigido e retestado.** Os checks não dependem mais disso e falham (PR bloqueado). A plataforma registra um alerta de governança na linha do tempo |
+| D3 | A pasta das prévias em `/Workspace/Shared` era legível e gravável por todos | **Corrigido e retestado.** O padrão é a pasta do SP do app; o instalador recusa `/Shared` e o `/api/health` acusa pasta exposta |
+| P1 | `deploy-prod` disparado à mão em `main` sem release | **Corrigido e retestado:** o deploy é pulado |
+
+Risco que continua valendo:
+
+| # | Risco | Mitigação |
+|---|---|---|
+| D4 | Em modo token (PAT), quem tem escrita no repositório de um app pode mesclar `release/vN → main` com o ambiente de teste verde sem a aprovação do negócio | **Use o GitHub App em produção** ([CONFIGURACAO.md](CONFIGURACAO.md#1-credencial-do-github)). Em modo token, a plataforma só detecta (alerta de governança) |
+
 ## Como foi testado
 
 A v1 passou por teste ponta a ponta real (5 etapas, GitHub e Databricks) e por uma suíte automatizada de

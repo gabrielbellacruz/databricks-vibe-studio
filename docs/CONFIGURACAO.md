@@ -10,8 +10,14 @@ proteção, fazer commits, abrir e mesclar PRs e acompanhar o GitHub Actions. N�
 
 | Opção | Quando usar | Variáveis |
 |---|---|---|
-| **GitHub App** | Produção (recomendado): identidade própria, sem depender de uma pessoa, tokens de curta duração | `VS_GITHUB_AUTH=app`, `VS_GITHUB_APP_ID`, `VS_GITHUB_INSTALLATION_ID`; chave privada no secret scope |
-| **Token** (PAT) | Avaliação ou testes, emitido por uma **conta de serviço** | `VS_GITHUB_AUTH=token`; token no secret scope |
+| **GitHub App** | **Obrigatório em produção.** Identidade própria, sem depender de uma pessoa, tokens de curta duração. Instale-o numa **organização** GitHub (a geração de repositórios por App em conta pessoal ainda não foi validada) | `VS_GITHUB_AUTH=app`, `VS_GITHUB_APP_ID`, `VS_GITHUB_INSTALLATION_ID`; chave privada no secret scope |
+| **Token** (PAT) | **Só avaliação e testes**, emitido por uma conta de serviço. Em modo token, a aprovação do negócio é só **detectiva** (veja o aviso abaixo) | `VS_GITHUB_AUTH=token`; token no secret scope |
+
+> **Por que o GitHub App é obrigatório em produção.** Em modo token, a credencial da plataforma é um usuário
+> comum do GitHub, e não há como restringir só a ela o merge `release/vN → main`. Quem tem permissão de escrita
+> no repositório consegue mesclar uma `release/vN` com o ambiente de teste verde **sem a aprovação do negócio**.
+> A plataforma detecta e registra um alerta de governança ("Alteração em produção sem aprovação do negócio"),
+> mas não impede. Com o GitHub App, só ele é exceção na regra de `main`.
 
 > **Estado de validação (v1).** O teste ponta a ponta da v1 usou um token com escopos clássicos
 > `repo` e `workflow`. O **GitHub App** e o **PAT fine-grained** são suportados pelo código, mas ainda
@@ -72,6 +78,12 @@ Conteúdo do template:
 | `AGENTS.md`, `CLAUDE.md`, `skills/**` | Instruções e skills do assistente | **TI (protegido)** |
 | `.github/` (CI `ci`, `deploy-staging`, `deploy-prod`, `protected-paths`, `promotion-source`), `CODEOWNERS`, `databricks.yml`, `app.yaml`, `terraform/` | Governança e implantação | **TI (protegido)** |
 
+> **Não rode o `terraform/` do template em repositórios criados pela plataforma.** Na v1, ele cria um service
+> principal de deploy por repositório, o que diverge do modelo da plataforma (pool de SPs compartilhados, com
+> liberação por `publicar-credencial.sh`). Aplicá-lo cria SPs e federation policies duplicados e pode trocar as
+> variáveis dos Environments. Ele está em revisão. Até lá, use só o pool de `infra/terraform` e o script de
+> liberação.
+
 Personalizar o padrão da empresa (estilo, skills, consultas de exemplo) é mudar o template. Os apps já
 criados não mudam sozinhos: as atualizações chegam a eles por PR da TI.
 
@@ -120,7 +132,9 @@ plataforma). Se forem outros workspaces, o SP do app da plataforma precisa estar
 - Para dar acesso a um app a um público, conceda `USE CATALOG`, `USE SCHEMA` e `SELECT` às **pessoas ou
   grupos** no Unity Catalog, e `CAN_USE` no app.
 - Se um app precisar ler com o próprio service principal (ex.: público amplo sem acesso às tabelas), a TI
-  adiciona `databricks_grant` no `terraform/` do repositório do app, que passa pela revisão técnica.
+  concede `SELECT` ao SP do app no Unity Catalog (`databricks apps get <app> -o json | jq .service_principal_client_id`)
+  e registra a decisão na revisão técnica. Não use o `terraform/` do repositório do app para isso (veja o aviso
+  em [Repositório template](#2-repositório-template)).
 
 ### Warehouse usado
 
@@ -171,7 +185,7 @@ variáveis preenchidas.
 | `VS_WAREHOUSE_ID` | primeiro serverless | Warehouse da plataforma; vira o `VS_DEFAULT_WAREHOUSE_ID` |
 | `VS_LAKEBASE_PROJECT` | `vibe-studio` | Projeto Lakebase (criado se não existir) |
 | `VS_SECRET_SCOPE`, `VS_GITHUB_SECRET_KEY` | `vibe-studio`, `github-token` | Onde está a credencial do GitHub |
-| `VS_WORKSPACE_ROOT` | `/Workspace/Shared/vibe-studio` | Pasta das prévias |
+| `VS_WORKSPACE_ROOT` | vazio = pasta do SP do app (`/Workspace/Users/<SP do app>/vibe-studio`) | Pasta onde fica o código das prévias. **Deixe vazio** (recomendado): só o SP do app e os admins acessam. O instalador **recusa** pastas em `/Workspace/Shared`, que herdam `users: CAN_MANAGE` (qualquer usuário leria e alteraria o código das prévias). Se usar outra pasta, garanta uma ACL restrita: o `/api/health` acusa `workspaceRoot: error` quando a pasta está exposta |
 | `VS_GITHUB_AUTH` | `app` | `app` ou `token` |
 | `VS_GITHUB_APP_ID`, `VS_GITHUB_INSTALLATION_ID` | — | Só com `app` |
 | `VS_TEMPLATE_REPO` | — | `<org>/<repo>` do template |

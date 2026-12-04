@@ -311,6 +311,12 @@ def test_business_rejection_and_admin_override(api, project):
     assert r.status_code == 403 and r.json()["code"] == "segregation_of_duties"
     r = api.as_(ADMIN).post(f"/api/projects/{pid}/approvals", json={"decision": "approved", "adminOverride": True})
     assert r.status_code == 422  # justificativa obrigatória
+    for short in ("curta", "   urgente   ", " " * 20):  # < 10 caracteres depois do strip
+        r = api.as_(ADMIN).post(f"/api/projects/{pid}/approvals",
+                                json={"decision": "approved", "adminOverride": True, "comment": short})
+        assert r.status_code == 422 and r.json()["errors"][0]["field"] == "comment", short
+    r = api.as_(APPROVER).post(f"/api/projects/{pid}/approvals", json={"decision": "rejected", "comment": "   "})
+    assert r.status_code == 422 and r.json()["errors"][0]["field"] == "comment"  # reprovação: comentário real
     r = api.as_(APPROVER).post(f"/api/projects/{pid}/approvals",
                                json={"decision": "approved", "adminOverride": True, "comment": "x"})
     assert r.status_code == 403 and r.json()["code"] == "forbidden_role"
@@ -938,3 +944,90 @@ def test_delete_area(api, area, project):
     assert area["id"] not in [a["id"] for a in api.get("/api/areas").json()["items"]]
     assert api.delete(url).status_code == 404
     assert api.post("/api/projects", json={"areaId": area["id"], "name": "Nova"}).status_code == 422
+
+
+
+def test_syncer_alerts_when_governance_switches_are_turned_off(api, project, monkeypatch):
+    """D2: is_template=true ou PROTECTED_PATHS_ENFORCE≠true num repo de projeto → governance_alert (1 por transição)."""
+    from vibe_studio.github import sync as gsync
+
+    monkeypatch.setattr(get_settings(), "release_required_reviews", 0)
+    monkeypatch.setattr(gsync, "SWITCH_CHECK_SECONDS", 0)  # sem o intervalo de 10 min no teste
+    full = f"acme/{project['slug']}"
+    repo = gh().repo(full)
+    calls = {"is_template": False, "enforce": "true"}
+    real_get = gh().get
+
+    def fake_get(path, *a, **k):
+        if path == f"/repos/{full}":
+            return {**(real_get(path, *a, **k) or {}), "is_template": calls["is_template"]}
+        if path == f"/repos/{full}/actions/variables/PROTECTED_PATHS_ENFORCE":
+            return {"name": "PROTECTED_PATHS_ENFORCE", "value": calls["enforce"]}
+        return real_get(path, *a, **k)
+
+    monkeypatch.setattr(gh(), "get", fake_get)
+    assert repo is not None
+
+    def alerts():
+        items = api.as_(MAKER).get(f"/api/projects/{project['id']}/activity").json()["items"]
+        return [(a["kind"], (a.get("details") or {}).get("switch"), (a.get("details") or {}).get("off"))
+                for a in items if (a.get("details") or {}).get("switch")]
+
+    sync(api, project["id"])
+    assert alerts() == []  # tudo ligado: nada
+    calls["is_template"] = True
+    sync(api, project["id"])
+    sync(api, project["id"])  # idempotente: um alerta por transição
+    assert alerts() == [("governance_alert", "is_template", True)]
+    calls["enforce"] = "false"
+    sync(api, project["id"])
+    assert ("governance_alert", "protected_paths_enforce", True) in alerts()
+    calls["is_template"], calls["enforce"] = False, "true"
+    sync(api, project["id"])
+    got = alerts()
+    assert ("protection_updated", "is_template", False) in got and ("protection_updated", "protected_paths_enforce",
+                                                                    False) in got
+    assert len([a for a in got if a[0] == "governance_alert"]) == 2
+    # com review obrigatório a variável não é exigida (a plataforma só a liga com 0 revisões)
+    monkeypatch.setattr(get_settings(), "release_required_reviews", 1)
+    calls["enforce"] = "false"
+    sync(api, project["id"])
+    assert len([a for a in alerts() if a[0] == "governance_alert"]) == 2
+    assert gsync.SWITCH_TITLES["is_template"].startswith("O repositório foi marcado como modelo")
+
+
+
+def test_syncer_alerts_when_governance_workflows_differ_from_template(api, project, monkeypatch):
+    """Workflows de governança em main ≠ template (blob SHA) → governance_alert com os arquivos; igual → registro."""
+    from vibe_studio.github import sync as gsync
+    from vibe_studio.github.setup import template_repo
+
+    monkeypatch.setattr(gsync, "SWITCH_CHECK_SECONDS", 0)
+    gsync._template_cache.clear()
+    full, pid, tpl = f"acme/{project['slug']}", project["id"], template_repo()
+    ci = ".github/workflows/ci.yml"
+
+    def commit(repo_full, changes):
+        r = gh().repo(repo_full)
+        files = {**files_at(repo_full, "main"), **changes}
+        sha, _ = gitdata.write_commit(gh(), repo_full, files, r.refs["heads/main"], "muda governança")
+        r.refs["heads/main"] = sha
+
+    def wf_alerts():
+        items = api.as_(MAKER).get(f"/api/projects/{pid}/activity").json()["items"]
+        return [(a["kind"], (a.get("details") or {}).get("files")) for a in items
+                if (a.get("details") or {}).get("switch") == "workflows"]
+
+    sync(api, pid)
+    assert wf_alerts() == []  # igual ao template
+    commit(tpl, {ci: b"name: ci v2\n"})  # o template ficou mais novo: o projeto não tem o ci.yml novo
+    sync(api, pid)
+    sync(api, pid)  # idempotente
+    assert wf_alerts() == [("governance_alert", [ci])]
+    commit(full, {ci: b"name: ci v2\n"})  # TI atualiza pelo fluxo normal
+    sync(api, pid)
+    assert wf_alerts()[0] == ("protection_updated", [])
+    commit(full, {ci: b"name: ci v2\n# editado direto no repo\n"})  # edição local
+    sync(api, pid)
+    assert wf_alerts()[0] == ("governance_alert", [ci])
+    assert gsync.WORKFLOWS_TITLE.startswith("Regras de proteção desatualizadas")

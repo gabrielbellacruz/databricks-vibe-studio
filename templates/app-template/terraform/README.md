@@ -2,6 +2,13 @@
 
 Este diretório é protegido. Só a equipe de tecnologia altera, por PR com revisão de code owner.
 
+> **Projetos criados pelo Vibe Studio não usam este diretório.** Neles, os SPs de deploy são um pool da
+> instalação (`infra/terraform` da plataforma). A plataforma configura os GitHub Environments e as variáveis,
+> e a TI libera as federation policies com `infra/scripts/publicar-credencial.sh` (`policy_id`
+> `vs-<installId>-<slug>-stg|prod`). Rodar este Terraform num repositório da plataforma duplicaria
+> policies e trocaria o `DATABRICKS_CLIENT_ID` por um SP fora do pool. Use-o só para implantar o app
+> **sem** a plataforma (repo criado direto do template).
+
 Ele cria, para **staging** e **prod**:
 
 | Recurso | Para quê |
@@ -9,8 +16,12 @@ Ele cria, para **staging** e **prod**:
 | Service principal `vibe-<slug>-deploy-<ambiente>` (conta) | Identidade usada pelo GitHub Actions para implantar |
 | `databricks_mws_permission_assignment` (USER) | Acesso do SP ao workspace do ambiente |
 | `databricks_service_principal_federation_policy` | Workload identity federation: o SP só aceita tokens OIDC do GitHub **deste repositório** no **Environment** correspondente (`...:environment:staging` / `...:environment:prod`). Sem segredo de longa duração |
-| GitHub Environment `staging` / `prod` | Deployment branch policy: `release/*` → staging, `main` → prod |
-| Variáveis do Environment | `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_WAREHOUSE_ID`, `DATABRICKS_TOKEN_AUDIENCE` |
+| `databricks_entitlements` | `workspace_access` + `databricks_sql_access` do SP (mínimo para implantar) |
+| Output `variaveis_environment` | Valores para você gravar nos GitHub Environments `staging`/`prod`: `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_WAREHOUSE_ID`, `DATABRICKS_TOKEN_AUDIENCE`, `VS_APP_NAME` (o deploy recusa um app de nome diferente). **Este Terraform não altera o GitHub** |
+
+Os GitHub Environments (com deployment branch policy `release/*` → staging e `main` → prod e
+`can_admins_bypass=false`) e as variáveis ficam com quem cria o repositório: o Vibe Studio, ou a TI à mão
+quando o app é usado sem a plataforma.
 
 Os **rulesets** de branch, o CODEOWNERS e o secret scanning são configurados pelo Vibe Studio ao criar
 o repositório (`vibe-studio-main` e `vibe-studio-release`). Referência:
@@ -28,12 +39,24 @@ Event policy do repositório (obrigatória em repos públicos desde 02/12/2026):
 com `restrict_action_events` = `[pull_request_target]` só para `.github/workflows/protected-paths.yml` e
 `.github/workflows/promotion-source.yml`. Sem ela esses checks não rodam e o merge fica bloqueado (fail-closed).
 
-`promotion-source` só aprova PR para `main` vindo de `release/vN` deste repositório cujo commit tenha um
-deployment `staging` com sucesso criado pelo GitHub Actions (app 15368) no run de `deploy-staging.yml`.
+`promotion-source` só aprova PR para `main` vindo de `release/vN` deste repositório cujo commit tenha, como
+**run mais recente** de `deploy-staging.yml` (`event=push` na mesma branch e no mesmo `head_sha`), um run com
+`conclusion=success` em que o **job** `deploy-staging` executou com sucesso. A prova é o workflow run, porque
+statuses de deployment podem ser criados por qualquer token. O deployment `staging` criado pelo GitHub
+Actions (app 15368) é só uma conferência extra.
 
 Com `VS_RELEASE_REQUIRED_REVIEWS=0` o GitHub não aplica a revisão de code owner. Por isso o workflow
-`protected-paths` (variável de repositório `PROTECTED_PATHS_ENFORCE=true`) bloqueia PRs para
-`release/**` que alterem caminhos do CODEOWNERS.
+`protected-paths` **sempre** bloqueia PRs para `release/**` e `main` que alterem caminhos do CODEOWNERS
+(sem interruptor). Ele é obrigatório no ruleset quando reviews = 0; com revisão obrigatória, fica informativo.
+
+`protected-paths` e `promotion-source` nunca são pulados por `if` no nível do job (um job pulado conta como
+aprovado no ruleset). Só no repositório template, identificado pelo nome fixo `VS_TEMPLATE_REPO` no próprio
+workflow, eles passam sem análise. Ao criar o seu template, troque esse valor.
+
+**Desvio só do E2E:** `promotion-source` e o job `origem` do `deploy-prod` aceitam qualquer `release/vN`.
+Em produção só a plataforma (GitHub App) cria `release/**` (ruleset de criação). No E2E, o bypass do papel
+admin permite que um admin crie à mão uma `release/v99` de atalho, que ainda precisaria passar pelo
+`deploy-staging` com sucesso antes de ir para `main`.
 
 ## Pré-requisitos
 
@@ -52,7 +75,7 @@ Para aplicar este diretório:
 
 - Terraform ≥ 1.6, Databricks CLI ≥ 0.250, `gh` autenticado.
 - Admin da conta Databricks (perfil de conta) e acesso aos workspaces de staging e prod.
-- Token GitHub com `repo` e `admin` no repositório: `export GITHUB_TOKEN=$(gh auth token)`.
+- Não precisa de token do GitHub: este Terraform só cria recursos no Databricks.
 
 ## Uso
 
@@ -63,6 +86,7 @@ terraform init
 terraform plan
 terraform apply
 terraform output conceder_warehouse            # rode os comandos exibidos (CAN_USE no warehouse; não destrutivo)
+terraform output -json variaveis_environment   # grave nos Environments: gh variable set NOME --env staging --body VALOR
 ```
 
 ### Formato do subject OIDC

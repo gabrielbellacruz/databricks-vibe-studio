@@ -69,7 +69,7 @@ Fluxo: `POST /projects/{id}/messages` → 202 `{message, turn}` → worker (`age
 | Allowlist (C1) | `agent/paths.py` | Teto fixo ∩ `agent.writable` da versão base, menos `PROTECTED_FIXED` (`.github/**`, CODEOWNERS, `terraform/**`, `databricks.yml`, `app.yaml`, `vibe.project.json`, `package*.json`, `.npmrc`, `AGENTS.md`, `CLAUDE.md`, `skills/**`) ∪ `agent.protected`. Bloqueia qualquer `.git*`, `.env*` e CODEOWNERS. Comparação NFC + casefold |
 | Caminhos (C7) | `agent/paths.py` | `normalize_path`: 422 `invalid_path` para `..`, `.`, absolutos, `\`, NUL, `%`, `~`, segmentos vazios. Vale também para a API de arquivos |
 | Prompt | `agent/prompt.py` | Regras da plataforma + `AGENTS.md` + `skills/*/SKILL.md` da versão base (bloco com cache) + dados escolhidos em `<data>` (C9) + árvore de arquivos |
-| Checagens | `agent/checks.py` | JSON/YAML, imports relativos, consultas somente leitura e só com tabelas escolhidas, tipo de cada consulta, segredos, URLs externas. Opcional: `VS_AGENT_NODE_MODULES=<node_modules do template>` roda `npm run typecheck` e `npm run test` |
+| Checagens | `agent/checks.py` | JSON/YAML, imports relativos, consultas, tipo de cada consulta, segredos, URLs externas. **Consultas (D1):** parser `sqlglot` (dialeto databricks); um único `SELECT`/`WITH`; toda tabela com nome completo `catálogo.schema.tabela` e na allowlist dos dados escolhidos (CTEs e `VALUES` valem; nomes de 1–2 partes são recusados, não resolvidos); funções só da allowlist `ALLOWED_FUNCTIONS`, de modo que `read_files`, `IDENTIFIER`, `http_request`, `ai_query`, `remote_query`, `secret` e qualquer função de tabela são recusadas; erro de parse = recusa. Sem dados escolhidos, nenhuma tabela é permitida. Opcional: `VS_AGENT_NODE_MODULES=<node_modules do template>` roda `npm run typecheck` e `npm run test` |
 | Limites | `settings.py` | `VS_AGENT_MAX_ITERATIONS=25` rodadas, `VS_AGENT_MAX_TOOL_CALLS=100`, `VS_AGENT_MAX_SECONDS=600`; `finish` nunca é bloqueado. Um turn ativo por projeto (409 `turn_in_progress`) |
 
 Comportamentos:
@@ -118,6 +118,10 @@ Comportamentos:
   (o workspace da plataforma ou outro via OAuth M2M do SP; não verificável = segue) e responde 422 nos campos
   `stagingWorkspaceHost`/`prodWorkspaceHost`. `/health` tem `checks.oboApps`, e a prévia mostra a mensagem de
   negócio.
+- **Pasta das prévias (D3):** `VS_WORKSPACE_ROOT`, com padrão no home do SP da plataforma
+  (`/Workspace/Users/<DATABRICKS_CLIENT_ID>/vibe-studio`). Não use `/Workspace/Shared`, que herda `users: CAN_MANAGE`.
+  No startup e no `/health` (cache de 10 min), a ACL da raiz é conferida: `users`/`account users` com acesso →
+  `checks.workspaceRoot=error`, `status=degraded` e log de erro; sem permissão para ler a ACL → `skipped`.
 - **Warehouse da área:** POST/PATCH `/areas` confere `defaultWarehouseId` (workspace da plataforma, com o SP) e
   `stagingWarehouseId`/`prodWarehouseId` (no host do ambiente, via M2M) com `warehouses.get`. Não encontrado → 422
   no campo. Sem credencial, sem acesso ou timeout → aceita com `warnings[]` `{code: warehouse_unverified, field}`
@@ -146,10 +150,12 @@ Comportamentos:
      admin, desvio registrado no log e no PR) e `vibe-studio-release`
      (`VS_RELEASE_REQUIRED_REVIEWS`, code owners; checks `ci`, e `protected-paths` quando reviews=0, todos
      com `integration_id=15368`).
-  5. Environments `staging`/`prod` com branch policy e variáveis (`DATABRICKS_HOST` da área ou da plataforma,
-     `DATABRICKS_CLIENT_ID` = `VS_STAGING|PROD_DEPLOY_CLIENT_ID`, `DATABRICKS_WAREHOUSE_ID`,
-     `DATABRICKS_TOKEN_AUDIENCE` = `VS_DATABRICKS_ACCOUNT_ID`). `SMOKE_TEST=false` e
-     `PROTECTED_PATHS_ENFORCE=true` quando cabem.
+  5. Environments `staging`/`prod` com branch policy e variáveis: `VS_APP_NAME`, `DATABRICKS_HOST` (da área ou
+     da plataforma), `DATABRICKS_CLIENT_ID` (SP escolhido do pool `VS_STAGING|PROD_DEPLOY_CLIENT_IDS`, C5b) e
+     `DATABRICKS_WAREHOUSE_ID`. A plataforma não grava `DATABRICKS_TOKEN_AUDIENCE`: quem grava é o
+     `infra/scripts/publicar-credencial.sh` da TI, junto com `VS_DEPLOY_CREDENTIALS=ready`, porque a plataforma
+     não tem papel de conta. `VS_PROJECT_ID` vai nas variáveis do repo; `SMOKE_TEST=false` e
+     `PROTECTED_PATHS_ENFORCE=true` entram quando cabem.
   6. C8: secret scanning, push protection, Dependabot e aprovação de forks. Também cria a policy de Actions
      `vibe-studio-protected-paths`, que libera `pull_request_target` só para `protected-paths.yml` e
      `promotion-source.yml`. O GitHub bloqueia esse evento em repos públicos desde 02/12/2026; se a policy
@@ -195,12 +201,26 @@ Comportamentos:
   que não é merge de PR `release→main` de release aprovada → Activity `governance_alert` + `lastError`
   "Alteração em produção sem aprovação do negócio", sem mudar o estado.
 - **Aprovação** (§7.6): `POST /approvals` faz a segregação de funções (403 `segregation_of_duties`;
-  `adminOverride` só para admin com comentário, auditado). Aprovado → operação `promote`: PR
+  `adminOverride` só para admin, com justificativa de no mínimo 10 caracteres após o strip, auditado). O flag só
+  tem efeito quando há bloqueio de segregação (o admin publicou a release). Sem bloqueio, ele é ignorado: a
+  aprovação é comum, o comentário é opcional e o registro fica com `adminOverride=false`. Não-admin com o flag →
+  403. Reprovação exige comentário não vazio após o strip. Aprovado → operação `promote`: PR
   `release/vN → main` com comentário de auditoria e merge, aguardando os checks. Reprovado → `building` e
   ciclo N+1. `POST /promote/retry` reexecuta o `deploy-prod` que falhou.
 - **Simulado:** `POST /api/_simulated-github/{projectId}/{approve|request_changes|merge|close|fail_next_staging|fail_next_prod}`
   faz o papel da TI/CI (só com `VS_SIMULATE_INTEGRATIONS`).
 - **Verificação real:** `VS_GITHUB_TOKEN=$(gh auth token) uv run python scripts/github_e2e.py --owner <login> --merge`.
+
+- **Interruptores de governança (D2):** a cada 10 min por projeto, o Syncer confere `is_template` do repo e,
+  com `VS_RELEASE_REQUIRED_REVIEWS=0`, a variável `PROTECTED_PATHS_ENFORCE`. Desligado → `governance_alert`
+  (um por transição; religado → `protection_updated` com `details.switch`). Só detecta, não reverte: a TI pode
+  ter desligado numa manutenção.
+- **Workflows de governança iguais ao template:** na mesma cadência de 10 min, o blob SHA em `main` de
+  `ci.yml`, `protected-paths.yml`, `promotion-source.yml`, `deploy-staging.yml`, `deploy-prod.yml` e
+  `.github/actions/databricks-deploy/action.yml` é comparado com o `main` de `VS_TEMPLATE_REPO` (cache de 10 min).
+  Divergiu → `governance_alert` "Regras de proteção desatualizadas — peça à TI para atualizar pelo fluxo normal"
+  com `details.files` (novo alerta só se a lista mudar); igualou → `protection_updated`. A personalização não
+  toca em `.github/**`. Só detecta; o PR automático fica para a v1.1.
 
 ## Erros (RFC 7807, `application/problem+json`)
 

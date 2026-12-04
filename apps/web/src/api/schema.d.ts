@@ -786,14 +786,14 @@ export interface components {
             defaultWarehouseId?: string;
             /**
              * Format: uri
-             * @description Host do workspace de staging (padrão = workspace da plataforma)
+             * @description Host do workspace de staging (null = workspace da plataforma)
              */
-            stagingWorkspaceHost?: string;
+            stagingWorkspaceHost?: string | null;
             /**
              * Format: uri
-             * @description Host do workspace de prod (padrão = workspace da plataforma)
+             * @description Host do workspace de prod (null = workspace da plataforma)
              */
-            prodWorkspaceHost?: string;
+            prodWorkspaceHost?: string | null;
             /** @description Warehouse do workspace de staging (obrigatório se stagingWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment staging */
             stagingWarehouseId?: string | null;
             /** @description Warehouse do workspace de prod (obrigatório se prodWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment prod */
@@ -826,14 +826,14 @@ export interface components {
             defaultWarehouseId?: string;
             /**
              * Format: uri
-             * @description Host do workspace de staging (padrão = workspace da plataforma)
+             * @description Host do workspace de staging (null = workspace da plataforma)
              */
-            stagingWorkspaceHost?: string;
+            stagingWorkspaceHost?: string | null;
             /**
              * Format: uri
-             * @description Host do workspace de prod (padrão = workspace da plataforma)
+             * @description Host do workspace de prod (null = workspace da plataforma)
              */
-            prodWorkspaceHost?: string;
+            prodWorkspaceHost?: string | null;
             /** @description Warehouse do workspace de staging (obrigatório se stagingWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment staging */
             stagingWarehouseId?: string | null;
             /** @description Warehouse do workspace de prod (obrigatório se prodWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment prod */
@@ -849,14 +849,14 @@ export interface components {
             defaultWarehouseId?: string;
             /**
              * Format: uri
-             * @description Host do workspace de staging (padrão = workspace da plataforma)
+             * @description Host do workspace de staging (null = workspace da plataforma)
              */
-            stagingWorkspaceHost?: string;
+            stagingWorkspaceHost?: string | null;
             /**
              * Format: uri
-             * @description Host do workspace de prod (padrão = workspace da plataforma)
+             * @description Host do workspace de prod (null = workspace da plataforma)
              */
-            prodWorkspaceHost?: string;
+            prodWorkspaceHost?: string | null;
             /** @description Warehouse do workspace de staging (obrigatório se stagingWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment staging */
             stagingWarehouseId?: string | null;
             /** @description Warehouse do workspace de prod (obrigatório se prodWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment prod */
@@ -1094,7 +1094,7 @@ export interface components {
             /**
              * @description Por tipo:
              *     - status: { status: TurnStatus, label: string }
-             *     - assistant_delta: { text: string }
+             *     - assistant_delta: { text: string } — fragmento bruto do modelo; concatenar na ordem de seq SEM separador (pode cortar palavras)
              *     - assistant_message: { messageId: string, content: string }
              *     - tool_call: { tool: string, label: string (negócio, ex. "Criando gráfico de vendas"), status: started|finished|failed }
              *     - file_changed: { path: string, change: added|modified|deleted }
@@ -1304,7 +1304,7 @@ export interface components {
             /** @description Obrigatório quando rejected (validado no backend) */
             comment?: string;
             /**
-             * @description Somente admin da área. Permite aprovar sendo autor da release (segregação de funções); exige comment; auditado.
+             * @description Somente admin da área (não-admin com o flag → 403). Só tem efeito quando há bloqueio de segregação de funções (aprovador publicou a release): então exige comment com ≥ 10 caracteres após strip (422 field=comment) e fica auditado. Sem bloqueio, é ignorado: comment opcional e Approval.adminOverride=false.
              * @default false
              */
             adminOverride: boolean;

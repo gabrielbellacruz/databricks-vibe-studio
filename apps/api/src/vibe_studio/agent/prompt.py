@@ -20,7 +20,9 @@ Como trabalhar:
 1. Entenda o pedido e leia os arquivos relevantes (list_files, read_file) e a skill adequada abaixo antes de
    alterar. Prefira mudanças pequenas e completas que deixem o app funcionando.
 2. Grave com write_file/edit_file. Para dados, use add_query: ela grava config/queries/<chave>.obo.sql e o
-   tipo em shared/appkit-types/analytics.d.ts. Use só as tabelas escolhidas (list_data_sources).
+   tipo em shared/appkit-types/analytics.d.ts. Use só as tabelas escolhidas (list_data_sources), sempre com
+   o nome completo catálogo.schema.tabela, e funções SQL comuns (sem read_files, IDENTIFIER, ai_query,
+   http_request ou funções de tabela: a consulta é recusada).
 3. Rode run_checks e corrija todas as pendências.
 4. Termine chamando finish com um resumo curto, em português, para quem usa o app (sem jargão técnico).
 

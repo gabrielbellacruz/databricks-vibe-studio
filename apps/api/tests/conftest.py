@@ -123,6 +123,8 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setenv("VS_PLATFORM_ADMINS", ADMIN)
     monkeypatch.setenv("VS_SIMULATE_INTEGRATIONS", "true")
     monkeypatch.delenv("DATABRICKS_APP_NAME", raising=False)
+    monkeypatch.delenv("VS_WORKSPACE_ROOT", raising=False)
+    monkeypatch.setenv("DATABRICKS_CLIENT_ID", "sp-plataforma")  # como no Databricks Apps (raiz das prévias, D3)
     get_settings.cache_clear()
     hooks.reset()
     from vibe_studio.databricks import preflight

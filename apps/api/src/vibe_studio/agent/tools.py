@@ -287,7 +287,7 @@ def _execute(ctx: ToolContext, name: str, args: dict[str, Any]) -> str:
         return f"ok: consulta {qname} removida"
     if name == "run_checks":
         changed = set(ws.changes()) - {p for p, c in ws.changes().items() if c == "deleted"}
-        problems = checks.run_checks(ws.files, ctx.allowed_tables or None, changed=changed or None)
+        problems = checks.run_checks(ws.files, ctx.allowed_tables, changed=changed or None)  # vazio = nenhuma tabela
         if not problems and ctx.deep_check is not None and changed:
             problems = ctx.deep_check(ws.files)
         if not problems:

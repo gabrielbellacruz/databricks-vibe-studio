@@ -30,6 +30,8 @@ projeto, "Detalhes técnicos" traz o repositório, os PRs e os links das execuç
 | `Não consegui resolver branch/database do Lakebase` | Projeto Lakebase incompleto ou sem permissão | Confira o projeto (`databricks postgres get-project projects/<nome> -p <p>`) ou use outro `VS_LAKEBASE_PROJECT` |
 | `App em estado ...` / `/api/health não respondeu` | App não subiu | `databricks apps logs <VS_APP_NAME> -p <p>`. Causa comum: credencial do GitHub inválida ou variável obrigatória faltando |
 | App não sobe; o log mostra falha ao baixar pacotes (`pip`/`npm`, timeout, 403 ou versão não encontrada) | O runtime do Databricks Apps não alcança PyPI/npm, ou o mirror da empresa ainda não tem a versão fixada | Libere o acesso, ou configure o mirror e libere as versões dos lockfiles ([pré-requisitos](PRE-REQUISITOS.md#2-databricks)) |
+| `VS_WORKSPACE_ROOT em /Workspace/Shared herda users:CAN_MANAGE` (preflight) | Pasta das prévias em `/Shared` | Deixe `VS_WORKSPACE_ROOT` vazio (pasta do SP do app) ou use uma pasta com ACL restrita |
+| `/api/health` com `"workspaceRoot":"error"` | A pasta das prévias dá acesso a outros usuários ou grupos (ver o log do app) | Mova `VS_WORKSPACE_ROOT` para uma pasta privada (padrão: vazio) e reinstale |
 | `/api/health` com `"database"` diferente de `ok` | Lakebase parado ou sem acesso | Confira o recurso `postgres` do app e reimplante (`make deploy`) |
 | `/api/config` com `llmAvailable=false` | Endpoint do Claude indisponível ou sem `CAN_QUERY` | Confira o endpoint e reimplante |
 | `/api/config` com `githubConfigured=false` | Credencial do GitHub ausente ou errada | Grave de novo no secret scope e reinicie o app |
@@ -81,6 +83,9 @@ projeto, "Detalhes técnicos" traz o repositório, os PRs e os links das execuç
 | Deploy de teste ou oficial falha com warehouse não encontrado | ID de warehouse da área inexistente ou de outro workspace | Corrija o warehouse da área. A plataforma reaplica nos projetos ativos em cerca de 30 s. Depois use "Tentar instalar no teste de novo" ou "Tentar publicar de novo" |
 | Aviso amarelo sobre o warehouse da área ("não existe ou a plataforma não tem permissão para vê-lo") | A API da Databricks não distingue warehouse inexistente de warehouse sem permissão de leitura para o SP da plataforma | Confira o ID com a TI (`databricks warehouses get <id> -p <perfil-do-ambiente>`) e dê `CAN_MONITOR` (ou mais) ao SP do app da plataforma ([passo 9](INSTALACAO.md#9-instalar)). Um ID errado só falha no deploy daquele ambiente |
 | Erro de permissão no warehouse durante o deploy | SP do pool sem `CAN_USE` no warehouse do ambiente | Conceda `CAN_USE` ([passo 7](INSTALACAO.md#7-criar-o-pool-de-service-principals-de-deploy-admin-da-conta)) |
+| Alerta "O repositório foi marcado como modelo no GitHub e as verificações obrigatórias deixam de rodar" | Alguém marcou o repositório do app como template | Desmarque em Settings → *Template repository*. Aparece "Verificação obrigatória restabelecida no GitHub". Apure quem fez a mudança |
+| Alerta "A verificação de arquivos protegidos foi desligada no GitHub" | A variável `PROTECTED_PATHS_ENFORCE` do repositório deixou de ser `true` | Volte para `true` em Settings → Secrets and variables → Actions e apure quem mudou |
+| Aviso "Regras de proteção desatualizadas — peça à TI para atualizar pelo fluxo normal" | Workflows de governança do repositório diferentes dos do template | A TI atualiza por PR ([GUIA-DA-TI.md](GUIA-DA-TI.md#atualizar-as-regras-de-proteção-de-projetos-existentes)) |
 | Deploy recusa: nome do app diferente de `VS_APP_NAME` | Bundle alterado para outro nome de app (proteção anti-sobrescrita) | Reverta `databricks.yml`. O nome do app é fixo por projeto |
 | "Quem enviou esta versão não pode aprová-la" (`segregation_of_duties`) | Segregação de funções | Outra pessoa com "Aprova (negócio)" aprova. Exceção: admin da área, com justificativa |
 | PR do Dependabot ou de outra branch para `main` bloqueado (`promotion-source` vermelho) | Só `release/vN` chega a `main` | Feche o PR. Corrija pelo fluxo normal ([GUIA-DA-TI.md](GUIA-DA-TI.md#dependências-e-dependabot)) |
@@ -107,6 +112,9 @@ Situação na versão 1.0 (dezembro de 2026).
 
 | # | Problema | Contorno |
 |---|---|---|
+| Modo token (PAT) | A aprovação do negócio é só detectiva: quem tem escrita no repo pode mesclar `release/vN → main` sem ela | Use o GitHub App em produção, instalado numa organização |
+| `terraform/` do template | Diverge do pool de SPs da plataforma (cria um SP por repositório) | Não o aplique em repositórios criados pela plataforma |
+| Repositórios antigos | Projetos criados antes da atualização de governança do template mantêm os workflows antigos | Detectado e alertado pela plataforma ("Regras de proteção desatualizadas"). A atualização é feita pelo fluxo normal de release ([GUIA-DA-TI.md](GUIA-DA-TI.md#atualizar-as-regras-de-proteção-de-projetos-existentes)) |
 | UX-1 | `promotion-source` aparece vermelho no PR `feature → release` em alguns casos | Ignore: não bloqueia esse PR |
 | Residual (baixo) | Warehouse de staging/prod que a plataforma não consegue ver é aceito com aviso amarelo; se o ID estiver errado, o erro só aparece no deploy daquele ambiente | Confira o ID com a TI ao ver o aviso |
 
@@ -122,5 +130,6 @@ Situação na versão 1.0 (dezembro de 2026).
 | Instalação em contêiner (AWS) | Dockerfile e documentação existem, mas a imagem **não foi construída nem testada** ([INSTALACAO-AWS.md](INSTALACAO-AWS.md)) |
 | Prévia dentro da página | Pode ser bloqueada pelo navegador. Sempre há "Abrir em nova aba" |
 | Tempo de publicação | Do envio para revisão até o ar: cerca de 20 minutos de automação (staging ~6 min, prod ~7 min), sem contar o tempo das pessoas |
+| Atualizar a governança de projetos existentes | A plataforma detecta e avisa, mas a atualização é manual na v1: a TI leva os workflows novos a cada repositório por PR ([GUIA-DA-TI.md](GUIA-DA-TI.md#atualizar-as-regras-de-proteção-de-projetos-existentes)) |
 | Webhooks do GitHub | Não usados. A plataforma consulta o GitHub a cada `VS_SYNC_INTERVAL_SECONDS` |
 | Provedores e nuvens | Só GitHub e Databricks na AWS |

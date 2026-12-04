@@ -50,7 +50,7 @@ def unique_slug(session: Session, base: str) -> str:
         cand = base[: 20 - len(suffix)].rstrip("-") + suffix
         if not _slug_taken(session, cand):
             return cand
-    raise conflict("slug_taken", "Nome já em uso", "Escolha outro nome para o projeto.")
+    raise conflict("slug_taken", "Nome já em uso", "Escolha outro nome para o projeto.", field="slug")
 
 
 def app_names(slug: str) -> dict[str, str]:
@@ -79,7 +79,7 @@ def create_project(session: Session, user: CurrentUser, *, area_id: str, name: s
                                    "slug")
         if _slug_taken(session, slug):
             raise conflict("slug_taken", "Nome já em uso",
-                           f"Já existe um projeto com o identificador \"{slug}\". Escolha outro.")
+                           f"Já existe um projeto com o identificador \"{slug}\". Escolha outro.", field="slug")
     else:
         slug = unique_slug(session, slugify(name))
 

@@ -50,8 +50,10 @@ def validation_error(message: str, field: str | None = None) -> ApiError:
     return ApiError(422, "validation_error", "Dados inválidos", message, errors)
 
 
-def conflict(code: str, title: str, detail: str | None = None) -> ApiError:
-    return ApiError(409, code, title, detail)
+def conflict(code: str, title: str, detail: str | None = None, field: str | None = None) -> ApiError:
+    """409 com código estável; `field` (camelCase) vira errors[] para a UI marcar o campo (ex.: slug_taken → slug)."""
+    errors = [{"field": field, "message": detail or title}] if field else None
+    return ApiError(409, code, title, detail, errors=errors)
 
 
 _STATUS_CODES = {400: "bad_request", 401: "unauthenticated", 403: "forbidden_role", 404: "not_found",

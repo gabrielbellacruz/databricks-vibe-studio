@@ -86,6 +86,10 @@ def create_app(settings: Settings | None = None, *, init_db: bool = True) -> Fas
         reaper = threading.Thread(target=_idle_reaper, args=(stop, settings), daemon=True, name="vs-idle")
         reaper.start()
         threading.Thread(target=_github_syncer, args=(stop, settings), daemon=True, name="vs-sync").start()
+        if not settings.simulate_integrations:  # D3: confere no startup a ACL da pasta das prévias (log + health)
+            from vibe_studio.api.system import _root_check
+
+            threading.Thread(target=_root_check, daemon=True, name="vs-root-acl").start()
         yield
         stop.set()
         operations.shutdown()

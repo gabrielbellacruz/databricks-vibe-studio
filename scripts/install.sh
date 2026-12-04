@@ -36,7 +36,7 @@ fi
 : "${VS_GITHUB_SECRET_KEY:=github-token}"
 : "${VS_LLM_ENDPOINT:=databricks-claude-opus-5-5}"
 : "${VS_LAKEBASE_PROJECT:=vibe-studio}"
-: "${VS_WORKSPACE_ROOT:=/Workspace/Shared/vibe-studio}"
+: "${VS_WORKSPACE_ROOT:=}"   # vazio = pasta do SP do app (recomendado)
 : "${VS_WAREHOUSE_ID:=}"
 
 db() { databricks "$@" -p "$perfil"; }
@@ -151,9 +151,24 @@ export BUNDLE_VAR_lakebase_branch="$branch"
 export BUNDLE_VAR_lakebase_database="$database"
 [[ -n "${VS_APP_USERS_GROUP:-}" ]] && export BUNDLE_VAR_app_users_group="$VS_APP_USERS_GROUP"
 
+# Pasta de trabalho das prévias: por padrão, dentro da pasta do SP do app (só ele e os admins do workspace
+# têm acesso). /Workspace/Shared herda users:CAN_MANAGE, e qualquer usuário poderia alterar o código das
+# prévias. Na 1ª instalação o SP ainda não existe: implanta, descobre o SP e reimplanta com a pasta certa.
+sp_atual=$(db apps get "$VS_APP_NAME" -o json 2>/dev/null | jq -r '.service_principal_client_id // empty' || true)
+raiz_automatica=false
+if [[ -z "$VS_WORKSPACE_ROOT" ]]; then
+  raiz_automatica=true
+  [[ -n "$sp_atual" ]] && VS_WORKSPACE_ROOT="/Workspace/Users/$sp_atual/vibe-studio"
+elif [[ "$VS_WORKSPACE_ROOT" == /Workspace/Shared* ]]; then
+  falha "VS_WORKSPACE_ROOT em /Workspace/Shared herda users:CAN_MANAGE (qualquer usuário altera as prévias)" \
+    "Deixe VS_WORKSPACE_ROOT vazio (usa a pasta do SP do app) ou use uma pasta com ACL restrita"
+  exit 1
+fi
+
 # app.yaml do artefato: comando e variáveis (só as preenchidas; o runtime recusa env sem valor).
 : "${VS_GITHUB_AUTH:=app}"
 yaml_str() { printf "'%s'" "${1//\'/\'\'}"; }
+gerar_app_yaml() {
 {
   echo "# Gerado por scripts/install.sh. Não contém segredos (a credencial vem do recurso github-secret)."
   echo "command: ['python', '-m', 'vibe_studio']"
@@ -175,23 +190,39 @@ yaml_str() { printf "'%s'" "${1//\'/\'\'}"; }
     echo "  - name: $var"; echo "    value: $(yaml_str "${!var}")"
   done
 } > "$raiz/build/app/app.yaml"
-ok "app.yaml gerado ($(grep -c '  - name:' "$raiz/build/app/app.yaml") variáveis)"
-(cd "$raiz" && databricks bundle validate --strict -t "$alvo" -p "$perfil" >/dev/null) && ok "Bundle válido"
-(cd "$raiz" && databricks bundle deploy -t "$alvo" -p "$perfil" --auto-approve) 2>&1 | sed 's/^/  /'
-(cd "$raiz" && databricks bundle run vibe_studio -t "$alvo" -p "$perfil") 2>&1 | tail -5 | sed 's/^/  /'
+ok "app.yaml gerado ($(grep -c '  - name:' "$raiz/build/app/app.yaml") variáveis${VS_WORKSPACE_ROOT:+, prévias em $VS_WORKSPACE_ROOT})"
+}
+implantar() {
+  (cd "$raiz" && databricks bundle validate --strict -t "$alvo" -p "$perfil" >/dev/null) && ok "Bundle válido"
+  (cd "$raiz" && databricks bundle deploy -t "$alvo" -p "$perfil" --auto-approve) 2>&1 | sed 's/^/  /'
+  (cd "$raiz" && databricks bundle run vibe_studio -t "$alvo" -p "$perfil") 2>&1 | tail -5 | sed 's/^/  /'
+}
+gerar_app_yaml
+implantar
+if $raiz_automatica && [[ -z "$VS_WORKSPACE_ROOT" ]]; then
+  sp_atual=$(db apps get "$VS_APP_NAME" -o json | jq -r '.service_principal_client_id')
+  VS_WORKSPACE_ROOT="/Workspace/Users/$sp_atual/vibe-studio"
+  echo "  1ª instalação: SP do app criado ($sp_atual); reimplantando com a pasta de prévias dele."
+  gerar_app_yaml
+  implantar
+fi
 
 # ---------------------------------------------------------------------------------------------
 etapa "6/6 Pasta de trabalho e verificação"
-db workspace mkdirs "$VS_WORKSPACE_ROOT" && ok "Pasta $VS_WORKSPACE_ROOT"
 app=$(db apps get "$VS_APP_NAME" -o json)
 url=$(jq -r '.url' <<<"$app")
 estado=$(jq -r '.app_status.state' <<<"$app")
 sp_app=$(jq -r '.service_principal_client_id' <<<"$app")
 [[ "$estado" == "RUNNING" ]] && ok "App $VS_APP_NAME RUNNING" || falha "App em estado $estado" "databricks apps logs $VS_APP_NAME -p $perfil"
-# A pasta compartilhada precisa permitir escrita ao SP do app (prévias dos projetos).
-db workspace update-permissions directories "$(db workspace get-status "$VS_WORKSPACE_ROOT" -o json | jq -r .object_id)" \
-  --json "{\"access_control_list\":[{\"service_principal_name\":\"$sp_app\",\"permission_level\":\"CAN_MANAGE\"}]}" >/dev/null \
-  && ok "SP do app ($sp_app) com CAN_MANAGE em $VS_WORKSPACE_ROOT"
+if [[ "$VS_WORKSPACE_ROOT" == "/Workspace/Users/$sp_app/"* ]]; then
+  # Pasta do próprio SP: ele já é dono; usuários comuns não enxergam nem alteram.
+  ok "Prévias em $VS_WORKSPACE_ROOT (pasta do SP do app; sem acesso de outros usuários)"
+else
+  db workspace mkdirs "$VS_WORKSPACE_ROOT" && ok "Pasta $VS_WORKSPACE_ROOT"
+  db workspace update-permissions directories "$(db workspace get-status "$VS_WORKSPACE_ROOT" -o json | jq -r .object_id)" \
+    --json "{\"access_control_list\":[{\"service_principal_name\":\"$sp_app\",\"permission_level\":\"CAN_MANAGE\"}]}" >/dev/null \
+    && ok "SP do app ($sp_app) com CAN_MANAGE em $VS_WORKSPACE_ROOT (confira se a pasta não herda acesso de users)"
+fi
 token=$(databricks auth token -p "$perfil" 2>/dev/null | jq -r '.access_token // empty' || true)
 if [[ -n "$token" ]]; then
   saude=$(curl -sS -m 30 -H "Authorization: Bearer $token" "$url/api/health" || true)

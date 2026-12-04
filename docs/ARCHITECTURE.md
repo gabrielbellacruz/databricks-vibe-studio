@@ -164,7 +164,7 @@ atribuição `USER` aos workspaces de staging/prod com entitlements **`workspace
 responde "This API is disabled for users without … entitlements"); criar Databricks Apps não exige permissão extra (o SP vira
 *owner*/criador); **`CAN_USE`** no SQL warehouse basta para declarar o recurso `sql_warehouse` no app (`CAN_MANAGE` não é necessário);
 nenhum grant de UC (apps leem com OBO — §4.3); sem papel de admin.
-**SP da plataforma em workspaces de staging/prod diferentes do seu** (para validar warehouses e ler a URL dos apps — BUG-L): atribuição `USER` com `workspace_access` + `databricks_sql_access` e permissão **≥ `CAN_MONITOR`** nos warehouses da área (a API nega o GET com "not authorized to use or monitor", o que indica que `CAN_VIEW` não basta; o mínimo exato não foi medido isoladamente — no ambiente de teste o SP herdou `CAN_USE` do grupo `users`, padrão do warehouse serverless); sem admin.
+**SP da plataforma em workspaces de staging/prod diferentes do seu** (para validar warehouses e ler a URL dos apps — BUG-L): atribuição `USER` com `workspace_access` + `databricks_sql_access` e permissão **≥ `CAN_MONITOR`** nos warehouses da área (**mínimo não medido**: a mesma mensagem "not authorized to use or monitor" aparece também para ID inexistente, então ela não prova o nível; `CAN_MONITOR` é a escolha conservadora — no ambiente de teste o SP herdou `CAN_USE` do grupo `users`, padrão do warehouse serverless); sem admin.
 Pré-requisitos **do workspace** (não do SP): autorização de usuário em apps habilitada (`enable_obo_user_apps = true`) e metastore UC atribuído.
 
 ### 4.3 Dados no app gerado
@@ -376,7 +376,7 @@ O token OBO e segredos **nunca** entram no contexto do modelo.
 
 1. Ao surgir uma nova versão, `Deployment(env=dev, status=pending)` é criado; se já houver um em andamento,
    o pendente é substituído (debounce — só a última versão).
-2. Export da versão para `/Workspace/Shared/vibe-studio/<area-slug>/<project-slug>/dev/src` (Workspace import).
+2. Export da versão para `<VS_WORKSPACE_ROOT>/<area-slug>/<project-slug>/dev/src` (Workspace import; raiz no home do SP da plataforma — D3).
 3. `apps create` (se não existir; nome `<slug>-dev`, recursos: warehouse da área, `user_api_scopes: [sql]`) e
    `apps deploy --source-code-path`.
 4. Syncer acompanha até `RUNNING` → `status=ready`, `url` preenchida.
@@ -453,7 +453,7 @@ Convenções de comportamento:
 - Ação não permitida no estado atual → `409` com `code=invalid_transition` e `detail` em linguagem de negócio.
 - Sem papel → `403` `code=forbidden_role`; aprovador = autor da release → `403` `code=segregation_of_duties`.
 - `path` inválido (`..`, absoluto etc.) → `422` `code=invalid_path` (§4.4 C7).
-- Outros codes estáveis: `slug_taken` (409), `concurrent_update` (409, edição concorrente), `interrupted`
+- Outros codes estáveis: `slug_taken` (409, com `errors[].field = slug`), `concurrent_update` (409, edição concorrente), `interrupted`
   (operação/turn interrompido por reinício), `github_plan` (`Operation.error` do setup: plano do GitHub não permite proteger o repo — R9), `protected_path_changed`/`git_conflict` (409, com `paths[]` dos arquivos envolvidos), `llm_unavailable` (503 em `sendMessage`: sem modelo configurado ou
   endpoint indisponível; a UI mostra "Assistente indisponível" e mantém o restante da jornada), `internal_error`
   (500, sem detalhes internos).
@@ -525,7 +525,7 @@ fixa no código; o arquivo só pode restringir, nunca ampliar (§4.4 C1).
 | `VS_GITHUB_AUTH` | `app` \| `token` | sim |
 | `VS_GITHUB_APP_ID`, `VS_GITHUB_APP_PRIVATE_KEY`, `VS_GITHUB_INSTALLATION_ID` ou `VS_GITHUB_TOKEN` | via secret | sim |
 | `VS_TEMPLATE_REPO` | `org/vibe-studio-app-template` | sim |
-| `VS_WORKSPACE_ROOT` | `/Workspace/Shared/vibe-studio` | não |
+| `VS_WORKSPACE_ROOT` | `/Workspace/Users/<DATABRICKS_CLIENT_ID>/vibe-studio` (**não** use `/Workspace/Shared`: herda `users: CAN_MANAGE` — D3) | não |
 | `VS_PLATFORM_ADMINS` | `a@x.com,b@x.com` (separado por vírgula) | não |
 | `VS_SYNC_INTERVAL_SECONDS` | `30` | não |
 | `VS_DEV_USER` | `dev@example.com` (só `dev`) | não |
@@ -605,4 +605,11 @@ não-`/api`). Um único processo/porta (`DATABRICKS_APP_PORT`).
 | Job agendado de credenciais (criação/remoção automática — C5b) | Não implementado na v1; a TI roda o script manualmente |
 | Tela de edição da área (`PATCH /areas/{id}`: workspaces, warehouses, time de revisão) | **Resolvido**: "Configurações da área" e "Excluir área" (zona de perigo, confirmação pelo slug), validadas contra a API real. Mudança de host/warehouse da área é reaplicada pelo Syncer nos GitHub Environments dos projetos ativos (`protection_updated` com `envVars`) — **validado** (`a95cf5e830b1`). Warehouse verificado no POST/PATCH (`warehouses.get`; reteste do QA, adendo 6b: ID real de prod → 200 sem aviso após o pré-requisito). **Limitação da API:** para um ID inexistente, a Databricks responde "not authorized" (não distingue inexistente de sem permissão), então o resultado é `Area.warnings[warehouse_unverified]` ("não existe ou a plataforma não tem permissão para vê-lo"), não `422`. Para verificar IDs válidos em staging/prod, o SP da plataforma precisa, nesses workspaces, de `workspace_access` + `databricks_sql_access` e permissão ≥ `CAN_MONITOR` nos warehouses da área (pré-requisito de instalação, §4.2). Residual baixo: um valor não verificado é propagado aos Environments; um ID errado faz o próximo deploy falhar (fail-closed) |
 | Tela de membros da área (papéis maker/tech_reviewer/business_approver) | **Resolvido** no T13: tela "Pessoas da área" (`/areas/:id/pessoas`, só admin), validada contra a API real |
+| **Modo token (PAT): aprovação do negócio só detectiva** — sem GitHub App, quem tem write pode mesclar `release/vN → main` com staging verde sem aprovação; só o `governance_alert` (C3c-4) pega. Impeditivo só no modo App (status `vibe-studio/business-approval`, C3c-5) | **Aberto** — documentar como requisito de produção: **GitHub App obrigatório**; validar App (inclusive `generate` em conta pessoal) |
+| `terraform/` do template diverge do C5b (SP por repo, `policy_id` próprio, Environments) | **Aberto** — reduzir a "uso sem a plataforma" ou remover (devops) |
+| Repos de projeto criados antes de uma mudança nos workflows de governança do template (ex.: #17–#19) não recebem a correção | **v1:** procedimento governado documentado: a TI commita `.github/workflows` em `feature/vN` e segue o fluxo normal (code owner review → staging → aprovação → `main`), sem atalho. O Syncer alerta (`governance_alert` "Regras de proteção desatualizadas", com `details.files`) quando os 5 workflows de governança ou a action de deploy diferem do template — **validado** em `bc724105123e` (adendo 10). **v1.1:** a plataforma abre esse PR automaticamente |
+| D1 — allowlist de tabelas do `add_query` contornável (nomes de 1–2 partes, `read_files`, `IDENTIFIER`, `http_request`, `ai_query`) | **Resolvido** (`1adcc35eb9b1`, reteste do QA adendo 9: 24 casos + turn real): sqlglot, allowlist de funções; nomes de 1–2 partes **recusados**. Residual: código em `server/**` pode consultar com a identidade do SP do app, que não tem grants de UC por padrão (§4.3); depende da revisão técnica e de um check de CI no template (devops) |
+| D2 — `is_template=true` ou variável de repo faz `protected-paths`/`promotion-source` virarem `SKIPPED` (atalho para `main` por quem é admin do repo) | **Resolvido** (`1adcc35eb9b1`, adendo 9, repo novo `qa-d2-01`): check FAIL em vez de SKIPPED, PR BLOCKED, `governance_alert` para `is_template` e para a variável. Repos antigos: ver o item de workflows desatualizados |
+| D3 — `VS_WORKSPACE_ROOT` padrão em `/Workspace/Shared` herda `users: CAN_MANAGE` (código das prévias legível e gravável por todos) | **Resolvido** (`1adcc35eb9b1`, adendo 9): padrão no home do SP, `checks.workspaceRoot` no `/health`, instalador recusa `/Shared`. A pasta antiga `/Workspace/Shared/vibe-studio` foi apagada (aprovado pelo humano) |
+| P1 — `deploy-prod` aceita `workflow_dispatch` em `main` sem checar a origem | **Resolvido** (template #17; adendo 9: dispatch sem release → `deploy-prod` skipped, run 47362449347) |
 | BUG-I (timeout em `POST /areas` com host inalcançável), BUG-L (URL de prod nula em outro workspace), BUG-K (`columns=[]` em data sources) | **Resolvidos** (build `207f35a688de`, reteste do QA). Residual do BUG-I: **regra refinada implantada**: sonda pública `GET <host>/oidc/.well-known/oauth-authorization-server` (5 s, sem credencial) — 200/401/403 = aceita; DNS, 404 ou **400** (resposta do gateway da Databricks para workspace inexistente, observada na rede do Databricks Apps) = `422` no campo do host; timeout/conexão bloqueada/outro status = aceita com aviso `Area.warnings[host_unverified]` na resposta. **Fechado** em `9ba60dc96823` (reteste do QA): workspace inexistente recebe 400 do gateway e é recusado (`422`); `host_unverified` fica só para timeout ou conexão recusada |

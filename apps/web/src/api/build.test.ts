@@ -1,4 +1,4 @@
-import { emptyTurnView, reduceTurnEvents, type TurnEvent } from "./build";
+import { PREVIEW_HEARTBEAT_MS, emptyTurnView, previewPollInterval, reduceTurnEvents, type TurnEvent } from "./build";
 
 const ev = (seq: number, type: TurnEvent["type"], data: Record<string, unknown>): TurnEvent => ({ seq, type, data, at: "2026-12-03T00:00:00Z" });
 
@@ -35,4 +35,23 @@ test("erro e cancelamento", () => {
   ]);
   expect(v.error).toEqual({ title: "Falhou", detail: "x" });
   expect(v.status).toBe("cancelled");
+});
+
+test("deltas seguidos são pedaços do mesmo texto (sem quebrar palavras); narrações separadas viram parágrafos", () => {
+  // Caso real do E2E do T6: o agrupamento cortou "faturamento" em dois deltas.
+  const v = reduceTurnEvents(emptyTurnView, [
+    ev(1, "assistant_delta", { text: "Vou criar o resumo e o fa" }),
+    ev(2, "assistant_delta", { text: "turamento por produto." }),
+    ev(3, "tool_call", { tool: "add_query", label: "Preparando a consulta", status: "started" }),
+    ev(4, "assistant_delta", { text: "Agora monto a página." }),
+  ]);
+  expect(v.draftText).toBe("Vou criar o resumo e o faturamento por produto.\n\nAgora monto a página.");
+});
+
+test("prévia: acompanha a implantação e mantém um batimento enquanto pronta (evita desligar por ociosidade)", () => {
+  expect(previewPollInterval({ environment: "dev", status: "deploying" })).toBe(3_000);
+  expect(previewPollInterval({ environment: "dev", status: "ready" })).toBe(PREVIEW_HEARTBEAT_MS);
+  expect(PREVIEW_HEARTBEAT_MS).toBeLessThan(2 * 60 * 60_000); // menor que VS_PREVIEW_IDLE_HOURS (2 h)
+  expect(previewPollInterval({ environment: "dev", status: "stopped" })).toBe(false);
+  expect(previewPollInterval(null)).toBe(false);
 });

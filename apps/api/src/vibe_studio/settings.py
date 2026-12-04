@@ -19,8 +19,9 @@ class Settings(BaseSettings):
 
     auth_mode: Literal["databricks_apps", "alb_oidc", "dev"] = "databricks_apps"
     dev_user: str = "dev@example.com"
-    # `sqlite:///...`, `postgresql+psycopg://...` ou `lakebase` (monta a URL a partir de PGHOST/PGUSER/
-    # PGDATABASE/LAKEBASE_ENDPOINT injetados pelo recurso `postgres` do Databricks App, com token OAuth).
+    # `sqlite:///...`, `postgresql+psycopg://...` ou `lakebase`: monta a URL com PGHOST/PGUSER/PGDATABASE
+    # (injetados pelo recurso `postgres` do Databricks App) e token OAuth do endpoint LAKEBASE_ENDPOINT
+    # (ou VS_LAKEBASE_ENDPOINT), que o recurso NÃO injeta: o instalador grava no app.yaml (achado do T11).
     database_url: str = "sqlite:///./vibe-studio.db"
     database_schema: str = "vibe_studio"  # só Postgres; schema criado/possuído pelo SP do app
 
@@ -58,7 +59,9 @@ class Settings(BaseSettings):
     # marcador das federation policies e dos topics desta instalação (C5b/R11); formato §10, inválido = não sobe
     installation_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{4,12}$")
 
-    workspace_root: str = "/Workspace/Shared/vibe-studio"
+    # D3: padrão = home do SP da plataforma (/Workspace/Users/<DATABRICKS_CLIENT_ID>/vibe-studio). Não use
+    # /Workspace/Shared: herda `users: CAN_MANAGE` (código das prévias legível e gravável por todos).
+    workspace_root: str | None = None
     default_warehouse_id: str | None = None  # depois do warehouse da área; antes do 1º serverless visível
     preview_idle_hours: float = 2.0
     platform_admins: Annotated[list[str], NoDecode] = Field(default_factory=list)

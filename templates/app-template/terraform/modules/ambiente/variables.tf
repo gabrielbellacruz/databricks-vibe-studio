@@ -26,9 +26,4 @@ variable "oidc_subject" {
 }
 
 variable "github_repository" { type = string }
-variable "manage_github_environment" { type = bool }
 
-variable "branch_pattern" {
-  description = "Única branch que pode implantar neste ambiente (deployment branch policy)."
-  type        = string
-}

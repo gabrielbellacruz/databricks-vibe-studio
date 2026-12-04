@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Check, Sparkles } from "lucide-react";
 import { useArea, useCreateProject, useTemplates } from "@/api/hooks";
-import { ApiError, errorMessage } from "@/api/errors";
+import { errorFields, errorMessage, fieldError } from "@/api/errors";
 import type { Template } from "@/api/types";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { Button } from "@/components/ui/button";
@@ -54,8 +54,7 @@ export function NewProjectPage() {
   const effectiveSlug = slugTouched ? slug : slugify(name);
   const slugError = effectiveSlug && !SLUG_RE.test(effectiveSlug) ? "Use de 2 a 20 letras minúsculas, números ou hífen, começando com letra." : undefined;
   const valid = name.trim().length >= 2 && SLUG_RE.test(effectiveSlug) && !!templateId;
-  const apiFieldErr = (f: string) =>
-    create.error instanceof ApiError ? create.error.problem?.errors?.find((e) => e.field === f)?.message : undefined;
+  const apiFieldErr = (f: string) => fieldError(create.error, f);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -74,7 +73,7 @@ export function NewProjectPage() {
         onSuccess: (res) => navigate(`/projetos/${res.project.id}`),
         onError: (err) => {
           // 422 em campo das opções avançadas (ex.: plano Free não permite repositório privado) → abre a seção.
-          const fields = err instanceof ApiError ? (err.problem?.errors ?? []).map((e) => e.field) : [];
+          const fields = errorFields(err);
           if (fields.includes("repoVisibility") || fields.includes("slug")) setAdvancedOpen(true);
         },
       },

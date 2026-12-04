@@ -175,8 +175,48 @@ def _context(dep_id: str) -> dict[str, Any]:
                 "tables": sorted(x.table_full_name for x in sources)}
 
 
+_root_cache: dict[str, str] = {}
+OPEN_GROUPS = ("users", "account users")
+
+
+def workspace_root() -> str:
+    """Raiz das prévias: VS_WORKSPACE_ROOT ou o home do SP da plataforma (D3; nunca /Workspace/Shared por padrão)."""
+    import os
+
+    configured = get_settings().workspace_root
+    if configured:
+        return configured.rstrip("/")
+    owner = os.environ.get("DATABRICKS_CLIENT_ID")  # injetado pelo Databricks Apps (SP do app)
+    if not owner:
+        if "me" not in _root_cache:
+            from vibe_studio.databricks.client import platform_client
+
+            _root_cache["me"] = platform_client().current_user.me().user_name  # dev local: home de quem roda
+        owner = _root_cache["me"]
+    return f"/Workspace/Users/{owner}/vibe-studio"
+
+
+def workspace_root_exposure() -> list[str]:
+    """Grupos abertos (users/account users) com acesso à raiz das prévias, inclusive herdado. [] = ok.
+
+    Levanta exceção se não der para ler (quem chama decide: health `skipped`). Raiz inexistente = [] (o upload
+    cria a pasta dentro do home do SP, que não herda acesso de `users`)."""
+    from databricks.sdk.errors import NotFound
+
+    from vibe_studio.databricks.client import platform_client
+
+    w = platform_client()
+    root = workspace_root()
+    try:
+        oid = w.workspace.get_status(root).object_id
+    except NotFound:
+        return []
+    acl = w.permissions.get("directories", str(oid)).access_control_list or []
+    return sorted({a.group_name for a in acl if (a.group_name or "").lower() in OPEN_GROUPS})
+
+
 def source_path(area_slug: str, project_slug: str) -> str:
-    return f"{get_settings().workspace_root.rstrip('/')}/{area_slug}/{project_slug}/dev/src"
+    return f"{workspace_root()}/{area_slug}/{project_slug}/dev/src"
 
 
 def _deploy(dep_id: str) -> str | None:

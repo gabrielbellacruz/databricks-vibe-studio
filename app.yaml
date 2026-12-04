@@ -1,5 +1,5 @@
-# RASCUNHO (T1) — empacotamento final é do DevOps (T11).
-# Plataforma Vibe Studio como Databricks App: um processo serve /api e a SPA.
+# Plataforma Vibe Studio como Databricks App (definitivo — empacotamento do T11; ver docs/INSTALACAO.md).
+# Um único processo serve /api e a SPA.
 command: ["python", "-m", "vibe_studio"]  # lê DATABRICKS_APP_PORT
 env:
   - name: VS_AUTH_MODE

@@ -43,27 +43,7 @@ resource "databricks_service_principal_federation_policy" "github" {
   }
 }
 
-# GitHub Environment com deployment branch policy (staging = release/*, prod = main).
-resource "github_repository_environment" "this" {
-  count               = var.manage_github_environment ? 1 : 0
-  repository          = var.github_repository
-  environment         = var.ambiente
-  prevent_self_review = false
-  can_admins_bypass   = false
-
-  deployment_branch_policy {
-    protected_branches     = false
-    custom_branch_policies = true
-  }
-}
-
-resource "github_repository_environment_deployment_policy" "branch" {
-  count          = var.manage_github_environment ? 1 : 0
-  repository     = var.github_repository
-  environment    = github_repository_environment.this[0].environment
-  branch_pattern = var.branch_pattern
-}
-
+# Valores que a TI grava no GitHub Environment do ambiente (este Terraform não mexe no GitHub).
 locals {
   variaveis_github = {
     DATABRICKS_HOST           = var.workspace_host
@@ -72,12 +52,4 @@ locals {
     DATABRICKS_TOKEN_AUDIENCE = var.databricks_account_id
     VS_APP_NAME               = var.app_name
   }
-}
-
-resource "github_actions_environment_variable" "deploy" {
-  for_each      = var.manage_github_environment ? local.variaveis_github : {}
-  repository    = var.github_repository
-  environment   = github_repository_environment.this[0].environment
-  variable_name = each.key
-  value         = each.value
 }
