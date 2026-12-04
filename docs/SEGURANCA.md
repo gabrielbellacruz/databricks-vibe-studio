@@ -18,7 +18,7 @@ Resumo para quem avalia a plataforma. A especificação completa, com os control
 
 | Identidade | Permissões | Não tem |
 |---|---|---|
-| SP do app da plataforma | `CAN_QUERY` no endpoint do Claude, `CAN_USE` no warehouse, `READ` no secret do GitHub, `CAN_CONNECT_AND_CREATE` no Lakebase, `CAN_MANAGE` na pasta das prévias | Papel na conta, admin de workspace, grants de UC |
+| SP do app da plataforma | `CAN_QUERY` no endpoint do Claude, `CAN_USE` no warehouse, `READ` no secret do GitHub, `CAN_CONNECT_AND_CREATE` no Lakebase, `CAN_MANAGE` na pasta das prévias; nos workspaces de staging/prod, se forem outros: `USER`, `workspace_access`, `databricks_sql_access` e `CAN_MONITOR` (ou mais) nos warehouses das áreas | Papel na conta, admin de workspace, grants de UC |
 | Token do usuário (OBO) | Escopos `sql` e `catalog.*:read`, com as permissões do próprio usuário | Nunca é persistido, gravado em log nem enviado ao modelo |
 | SPs do pool de deploy | `USER` nos workspaces de staging/prod, `workspace_access`, `databricks_sql_access`, `CAN_USE` no warehouse | Admin, grants de UC, segredos (autenticam só por OIDC, por repositório e Environment) |
 | SP de cada app gerado | `CAN_USE` no warehouse (recurso do bundle) | Grants de UC (lê com OBO) |

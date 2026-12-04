@@ -12,3 +12,8 @@ output "pool" {
   description = "SPs do pool (sem segredos)."
   value       = { staging = module.staging.sps, prod = module.prod.sps }
 }
+
+output "conceder_warehouses_plataforma" {
+  description = "Comandos não destrutivos (PATCH) da permissão do SP da plataforma (padrão CAN_MONITOR) nos warehouses das áreas."
+  value       = concat(module.staging.comandos_warehouse_plataforma, module.prod.comandos_warehouse_plataforma)
+}

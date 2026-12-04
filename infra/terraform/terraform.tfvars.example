@@ -11,6 +11,7 @@ staging = {
   workspace_id   = 1111111111111111
   profile        = "workspace-staging"
   pool_size      = 1                              # cada SP atende até 20 repositórios
+  # platform_warehouse_ids = ["abcdef1234567890"]  # se staging está em outro workspace
 }
 
 prod = {
@@ -18,4 +19,5 @@ prod = {
   workspace_id   = 2222222222222222
   profile        = "workspace-prod"
   pool_size      = 1
+  platform_warehouse_ids = ["0987654321fedcba"]    # warehouses das áreas no workspace de prod
 }

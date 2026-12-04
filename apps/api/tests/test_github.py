@@ -892,7 +892,8 @@ def test_probe_rules_for_workspace_host(api, monkeypatch, caplog):
         assert_contract(r, "/areas", "post")
         assert r.json()["warnings"][0]["message"].startswith("Não conseguimos verificar esse endereço")
         assert "Não conseguimos verificar esse endereço a partir da plataforma" in caplog.text
-    assert "warnings" not in create("dbc-ok-2").json()
+    ws = create("dbc-ok-2").json().get("warnings", [])
+    assert [w["code"] for w in ws] == ["warehouse_unverified"]  # host ok; warehouse sem credencial M2M → só aviso
 
 
 

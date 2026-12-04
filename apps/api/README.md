@@ -118,6 +118,11 @@ Comportamentos:
   (o workspace da plataforma ou outro via OAuth M2M do SP; não verificável = segue) e responde 422 nos campos
   `stagingWorkspaceHost`/`prodWorkspaceHost`. `/health` tem `checks.oboApps`, e a prévia mostra a mensagem de
   negócio.
+- **Warehouse da área:** POST/PATCH `/areas` confere `defaultWarehouseId` (workspace da plataforma, com o SP) e
+  `stagingWarehouseId`/`prodWarehouseId` (no host do ambiente, via M2M) com `warehouses.get`. Não encontrado → 422
+  no campo. Sem credencial, sem acesso ou timeout → aceita com `warnings[]` `{code: warehouse_unverified, field}`
+  (a validação final é o primeiro deploy, fail-closed). A Databricks responde "not authorized" também para ID
+  inexistente, então sem permissão não vira 422 (§13.1). Host não verificável → `warnings[]` `host_unverified`.
 - **Embed:** o app não envia `X-Frame-Options` nem CSP `frame-ancestors`, mas o cookie de sessão é
   `SameSite=None`, então o iframe depende de cookies de terceiros. A UI precisa do botão "Abrir em nova aba" (R1).
 

@@ -182,10 +182,20 @@ As 6 etapas do instalador:
 No fim aparecem a URL da plataforma (`Vibe Studio instalado: https://…databricksapps.com`) e o
 **SP do app**. O instalador é idempotente: para atualizar a plataforma, rode o mesmo comando de novo.
 
-**Opcional, recomendado:** atribua o SP do app aos workspaces de staging e prod (só `USER` +
-`workspace_access`, para o preflight das áreas ler os pré-requisitos). Preencha
-`platform_app_sp_application_id` em `infra/terraform/terraform.tfvars` com o SP do app e rode
-`terraform apply` de novo.
+**Obrigatório se staging ou prod ficarem em outro workspace** (recomendado sempre): atribua o SP do app
+aos workspaces de staging e prod, com `USER` + `workspace_access` + `databricks_sql_access`. Assim a
+plataforma confere os pré-requisitos e os warehouses das áreas. Preencha `platform_app_sp_application_id`
+em `infra/terraform/terraform.tfvars` com o SP do app e rode `terraform apply` de novo. Depois, o SP do app
+precisa de permissão **`CAN_MONITOR` ou maior** em cada warehouse que as áreas vão usar nesses workspaces.
+Se o grupo `users` já tem `CAN_USE` no warehouse (padrão do warehouse serverless), não há nada a fazer.
+Senão, liste os warehouses em `platform_warehouse_ids` (em `staging` e/ou `prod` do `terraform.tfvars`),
+rode `terraform apply` e execute os comandos de `terraform output conceder_warehouses_plataforma`
+(a permissão vem de `platform_warehouse_permission`, padrão `CAN_MONITOR`). Equivale a, por warehouse:
+
+```bash
+databricks permissions update warehouses <warehouse-id> -p <perfil-do-ambiente> \
+  --json '{"access_control_list":[{"service_principal_name":"<SP do app>","permission_level":"CAN_MONITOR"}]}'
+```
 
 ## 10. Conferir a instalação
 

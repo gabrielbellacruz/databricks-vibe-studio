@@ -79,6 +79,7 @@ projeto, "Detalhes técnicos" traz o repositório, os PRs e os links das execuç
 | `403 ... user token passthrough feature is not enabled` (log do Actions) | `enable_obo_user_apps` desligado no workspace de staging ou prod | Habilite, aguarde cerca de **5 minutos** e use "Tentar instalar no teste de novo" (ou "Tentar publicar de novo") |
 | `This API is disabled for users without ... entitlements` (log do Actions) | SP do pool sem `workspace_access`/`databricks_sql_access` no workspace | Aplique o `infra/terraform` ou conceda os entitlements |
 | Deploy de teste ou oficial falha com warehouse não encontrado | ID de warehouse da área inexistente ou de outro workspace | Corrija o warehouse da área. A plataforma reaplica nos projetos ativos em cerca de 30 s. Depois use "Tentar instalar no teste de novo" ou "Tentar publicar de novo" |
+| Aviso amarelo sobre o warehouse da área ("não existe ou a plataforma não tem permissão para vê-lo") | A API da Databricks não distingue warehouse inexistente de warehouse sem permissão de leitura para o SP da plataforma | Confira o ID com a TI (`databricks warehouses get <id> -p <perfil-do-ambiente>`) e dê `CAN_MONITOR` (ou mais) ao SP do app da plataforma ([passo 9](INSTALACAO.md#9-instalar)). Um ID errado só falha no deploy daquele ambiente |
 | Erro de permissão no warehouse durante o deploy | SP do pool sem `CAN_USE` no warehouse do ambiente | Conceda `CAN_USE` ([passo 7](INSTALACAO.md#7-criar-o-pool-de-service-principals-de-deploy-admin-da-conta)) |
 | Deploy recusa: nome do app diferente de `VS_APP_NAME` | Bundle alterado para outro nome de app (proteção anti-sobrescrita) | Reverta `databricks.yml`. O nome do app é fixo por projeto |
 | "Quem enviou esta versão não pode aprová-la" (`segregation_of_duties`) | Segregação de funções | Outra pessoa com "Aprova (negócio)" aprova. Exceção: admin da área, com justificativa |
@@ -107,7 +108,7 @@ Situação na versão 1.0 (dezembro de 2026).
 | # | Problema | Contorno |
 |---|---|---|
 | UX-1 | `promotion-source` aparece vermelho no PR `feature → release` em alguns casos | Ignore: não bloqueia esse PR |
-| Residual (baixo) | Um ID de warehouse inexistente informado na área é aceito; o erro só aparece no deploy daquele ambiente | Confira o ID com `databricks warehouses get <id> -p <perfil-do-ambiente>` antes de salvar a área |
+| Residual (baixo) | Warehouse de staging/prod que a plataforma não consegue ver é aceito com aviso amarelo; se o ID estiver errado, o erro só aparece no deploy daquele ambiente | Confira o ID com a TI ao ver o aviso |
 
 ### Limitações e itens não validados na v1
 
@@ -121,5 +122,6 @@ Situação na versão 1.0 (dezembro de 2026).
 | Instalação em contêiner (AWS) | Dockerfile e documentação existem, mas a imagem **não foi construída nem testada** ([INSTALACAO-AWS.md](INSTALACAO-AWS.md)) |
 | Prévia dentro da página | Pode ser bloqueada pelo navegador. Sempre há "Abrir em nova aba" |
 | Tempo de publicação | Do envio para revisão até o ar: cerca de 20 minutos de automação (staging ~6 min, prod ~7 min), sem contar o tempo das pessoas |
+| Tela "Configurações da área" (editar e remover) | Testada na interface com dados simulados; a API por trás (editar e remover área) foi validada em ambiente real |
 | Webhooks do GitHub | Não usados. A plataforma consulta o GitHub a cada `VS_SYNC_INTERVAL_SECONDS` |
 | Provedores e nuvens | Só GitHub e Databricks na AWS |

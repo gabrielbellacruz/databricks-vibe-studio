@@ -803,7 +803,10 @@ export interface components {
             myRoles?: components["schemas"]["Role"][];
             /** @description Avisos não bloqueantes, só na resposta de POST/PATCH (ex. host_unverified — não foi possível verificar o workspace a partir da plataforma) */
             readonly warnings?: {
-                /** @example host_unverified */
+                /**
+                 * @example host_unverified
+                 * @example warehouse_unverified
+                 */
                 code: string;
                 field?: string;
                 message: string;

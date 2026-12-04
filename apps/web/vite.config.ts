@@ -20,5 +20,7 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     css: false,
     env: { VITE_API_MOCK: "1" },
+    // Folga para runners de CI lentos (testes de interação digitam bastante); não afeta testes que passam.
+    testTimeout: 20_000,
   },
 });

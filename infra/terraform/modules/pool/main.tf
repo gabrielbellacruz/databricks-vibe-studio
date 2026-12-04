@@ -39,11 +39,13 @@ resource "databricks_mws_permission_assignment" "platform" {
 }
 
 # Sem workspace_access a API recusa até leituras de settings ("disabled for users without the
-# workspace-access entitlement"). Só isso: sem SQL, sem admin.
+# workspace-access entitlement"); sem databricks_sql_access, a validação do warehouse da área
+# (GET /api/2.0/sql/warehouses/{id}) vira "não verificável". Sem admin.
 resource "databricks_entitlements" "platform" {
-  count                = length(data.databricks_service_principal.platform)
-  provider             = databricks.workspace
-  service_principal_id = data.databricks_service_principal.platform[0].id
-  workspace_access     = true
-  depends_on           = [databricks_mws_permission_assignment.platform]
+  count                 = length(data.databricks_service_principal.platform)
+  provider              = databricks.workspace
+  service_principal_id  = data.databricks_service_principal.platform[0].id
+  workspace_access      = true
+  databricks_sql_access = true
+  depends_on            = [databricks_mws_permission_assignment.platform]
 }

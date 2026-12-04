@@ -145,8 +145,9 @@ def other_workspace(host: str | None) -> bool:
 
 
 WAREHOUSE_NOT_FOUND = "Não encontramos esse SQL warehouse no workspace. Confira o ID com a equipe de tecnologia."
-WAREHOUSE_UNVERIFIED = ("Não conseguimos verificar esse SQL warehouse a partir da plataforma. Confira o ID com a equipe "
-                        "de tecnologia; ele só será validado no primeiro deploy.")
+# A Databricks responde "not authorized" também para ID inexistente: sem permissão ≠ inexistente → só aviso (§13.1)
+WAREHOUSE_UNVERIFIED = ("Não conseguimos confirmar esse SQL warehouse: ele não existe ou a plataforma não tem "
+                        "permissão para vê-lo. Confira o ID com a TI.")
 
 
 def check_warehouses_exist(items: list[tuple[str, str | None, str | None]]) -> list[dict[str, str]]:

@@ -962,7 +962,7 @@ components:
             type: object
             required: [code, message]
             properties:
-              code: { type: string, examples: [host_unverified] }
+              code: { type: string, examples: [host_unverified, warehouse_unverified] }
               field: { type: string }
               message: { type: string }
         projectCount: { type: integer }

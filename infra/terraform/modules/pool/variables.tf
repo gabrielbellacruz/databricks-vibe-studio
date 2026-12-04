@@ -17,3 +17,14 @@ variable "assign_platform_sp_to_workspace" {
   type    = bool
   default = true
 }
+variable "workspace_host" {
+  type = string
+}
+variable "platform_warehouse_ids" {
+  type    = list(string)
+  default = []
+}
+variable "platform_warehouse_permission" {
+  type    = string
+  default = "CAN_MONITOR"
+}

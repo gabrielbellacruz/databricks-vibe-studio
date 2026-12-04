@@ -517,6 +517,7 @@ def test_area_rejects_nonexistent_warehouse(api, area, fake, monkeypatch):
     assert r.status_code == 200
     assert r.json()["warnings"] == [{"code": "warehouse_unverified", "field": "defaultWarehouseId",
                                      "message": r.json()["warnings"][0]["message"]}]
-    assert r.json()["warnings"][0]["message"].startswith("Não conseguimos verificar esse SQL warehouse")
+    assert r.json()["warnings"][0]["message"] == ("Não conseguimos confirmar esse SQL warehouse: ele não existe ou a "
+                                                  "plataforma não tem permissão para vê-lo. Confira o ID com a TI.")
     fake.warehouses.get = wh_get
     assert "warnings" not in api.patch(f"/api/areas/{area['id']}", json={"defaultWarehouseId": "wh-sls"}).json()

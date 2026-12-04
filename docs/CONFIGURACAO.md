@@ -107,7 +107,9 @@ um repositório sem proteção.**
 | **Oficial (prod)** | Apps `<slug>` | Metastore, `enable_obo_user_apps`, warehouse com `CAN_USE` para o pool de prod (direto ou pelo grupo `users`) |
 
 Podem ser o mesmo workspace. O host de staging e de prod é definido **por área** (padrão: o workspace da
-plataforma).
+plataforma). Se forem outros workspaces, o SP do app da plataforma precisa estar neles com `USER` +
+`workspace_access` + `databricks_sql_access` e ter `CAN_MONITOR` ou mais nos warehouses das áreas (o `CAN_USE` do grupo `users` já basta)
+([passo 9 da instalação](INSTALACAO.md#9-instalar)).
 
 ### Como os apps acessam os dados
 

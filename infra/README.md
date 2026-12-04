@@ -24,8 +24,15 @@
    workspace do seu ambiente), sem substituir o ACL:
    `databricks permissions update warehouses <id> -p <perfil> --json '{"access_control_list":[{"service_principal_name":"<appId>","permission_level":"CAN_USE"}]}'`
 5. **Plataforma**: `scripts/install.sh --profile <perfil> --target prod --config scripts/instalacao.env`.
-6. **(Opcional) SP da plataforma nos workspaces de staging/prod** para o preflight: preencha
-   `platform_app_sp_application_id` em `infra/terraform/terraform.tfvars` e rode `terraform apply` de novo.
+6. **SP da plataforma nos workspaces de staging/prod** (necessário quando staging ou prod ficam em **outro
+   workspace**: preflight, validação do warehouse da área e URL dos apps). Preencha
+   `platform_app_sp_application_id` e, por ambiente, `platform_warehouse_ids` em `infra/terraform/terraform.tfvars`
+   e rode `terraform apply` de novo. O SP recebe: atribuição **USER** + `workspace_access` + `databricks_sql_access`
+   (sem admin, sem grants de dados) e, nos warehouses das áreas, permissão **≥ `CAN_MONITOR`**
+   (`platform_warehouse_permission`, padrão `CAN_MONITOR`; `CAN_USE` já serve se o grupo `users` tiver).
+   O mínimo não foi medido isoladamente; a mensagem da API ("not authorized to use or monitor") indica que
+   `CAN_VIEW` não basta. A permissão é concedida por PATCH, sem substituir o ACL:
+   rode os comandos de `terraform output conceder_warehouses_plataforma`.
 7. **A cada projeto novo**, quando a plataforma mostrar "Aguardando a equipe de tecnologia liberar a
    publicação", a TI roda `infra/scripts/publicar-credencial.sh --repo <owner/repo> ...` (veja `--help`).
    Criar federation policies exige **admin da conta**, privilégio que a plataforma não tem por desenho.
