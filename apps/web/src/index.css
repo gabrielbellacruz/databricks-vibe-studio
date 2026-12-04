@@ -1,0 +1,34 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Tema inspirado na identidade Databricks (lava #FF3621, navy #1B3139). */
+@layer base {
+  :root {
+    --background: 30 20% 98%;
+    --foreground: 195 36% 16%;
+    --card: 0 0% 100%;
+    --card-foreground: 195 36% 16%;
+    --primary: 8 100% 56%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 195 20% 93%;
+    --secondary-foreground: 195 36% 16%;
+    --muted: 30 12% 94%;
+    --muted-foreground: 195 10% 40%;
+    --accent: 8 100% 96%;
+    --accent-foreground: 8 80% 40%;
+    --destructive: 0 72% 46%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 60% 34%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 46%;
+    --warning-foreground: 0 0% 100%;
+    --border: 30 10% 86%;
+    --input: 30 10% 80%;
+    --ring: 8 100% 56%;
+    --navy: 195 36% 16%;
+    --radius: 0.6rem;
+  }
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground antialiased; }
+}

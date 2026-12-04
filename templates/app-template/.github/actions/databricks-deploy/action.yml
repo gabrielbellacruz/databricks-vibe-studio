@@ -1,0 +1,145 @@
+name: Implantar app no Databricks
+description: Valida, implanta e inicia o app (Databricks Asset Bundle) em um ambiente, e roda o smoke test.
+
+inputs:
+  target:
+    description: Target do bundle (staging | prod)
+    required: true
+  cli-version:
+    description: Versão do Databricks CLI
+    default: 1.28.0
+  smoke-test:
+    description: Rodar o smoke test (Playwright) após implantar
+    default: 'true'
+
+outputs:
+  app-name:
+    description: Nome do app implantado
+    value: ${{ steps.app.outputs.name }}
+  app-url:
+    description: URL do app implantado
+    value: ${{ steps.app.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Instalar Databricks CLI
+      uses: databricks/setup-cli@e1dad86b08f6ea07707aea128ec4bfa76af8db55 # v1.28.0
+      with:
+        version: ${{ inputs.cli-version }}
+
+    - name: Conferir configuração do ambiente
+      shell: bash
+      run: |
+        set -euo pipefail
+        faltando=()
+        [[ -n "${DATABRICKS_HOST:-}" ]] || faltando+=("DATABRICKS_HOST")
+        [[ -n "${DATABRICKS_CLIENT_ID:-}" ]] || faltando+=("DATABRICKS_CLIENT_ID")
+        if (( ${#faltando[@]} )); then
+          echo "::error title=Ambiente não configurado::Defina as variáveis ${faltando[*]} no GitHub Environment '${GITHUB_JOB_ENV:-$INPUT_TARGET}'."
+          exit 1
+        fi
+        if [[ -n "${DATABRICKS_CLIENT_SECRET:-}" ]]; then
+          echo "DATABRICKS_AUTH_TYPE=oauth-m2m" >> "$GITHUB_ENV"
+          echo "Autenticação: segredo do service principal (fallback)."
+        else
+          echo "DATABRICKS_AUTH_TYPE=github-oidc" >> "$GITHUB_ENV"
+          echo "Autenticação: GitHub OIDC (workload identity federation)."
+        fi
+        # O warehouse vem SÓ do Environment: staging/prod podem estar em outro workspace, e o warehouse de
+        # config/data-sources.json pertence ao workspace da plataforma (prévia).
+        if [[ -z "${BUNDLE_VAR_warehouse_id:-}" ]]; then
+          echo "::error title=Warehouse não definido::Defina a variável DATABRICKS_WAREHOUSE_ID no GitHub Environment (um SQL Warehouse do workspace $DATABRICKS_HOST)."
+          exit 1
+        fi
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+
+    - name: Identidade usada no deploy
+      shell: bash
+      run: |
+        set -uo pipefail
+        if ! saida=$(databricks current-user me -o json 2>&1); then
+          # Marcador estável lido pela plataforma: a TI ainda não liberou a credencial deste repositório
+          # (infra/scripts/publicar-credencial.sh) ou ela foi revogada.
+          echo "VS_ERR_DEPLOY_CREDENTIAL: não foi possível autenticar no Databricks com a credencial deste repositório."
+          echo "::error title=Publicação ainda não liberada::VS_ERR_DEPLOY_CREDENTIAL — a equipe de tecnologia precisa liberar a credencial de publicação deste projeto."
+          printf '%s\n' "$saida" | tail -3
+          exit 1
+        fi
+        jq '{userName, displayName}' <<<"$saida"
+
+    - name: Validar bundle
+      shell: bash
+      run: databricks bundle validate --strict -t "${{ inputs.target }}"
+
+    # C5b/R10: o SP de deploy é compartilhado entre projetos; só implanta o app registrado para este
+    # repositório (variável VS_APP_NAME gravada pela plataforma no GitHub Environment).
+    - name: Conferir nome do app
+      shell: bash
+      run: |
+        set -euo pipefail
+        nome=$(databricks bundle summary -t "${{ inputs.target }}" -o json | jq -r '.resources.apps.app.name')
+        if [[ -z "${VS_APP_NAME:-}" ]]; then
+          echo "::error title=Ambiente não configurado::Defina a variável VS_APP_NAME no GitHub Environment."; exit 1
+        fi
+        if [[ "$nome" != "$VS_APP_NAME" ]]; then
+          echo "::error title=Nome do app divergente::O bundle implantaria '$nome', mas este repositório só pode implantar '$VS_APP_NAME'."; exit 1
+        fi
+        echo "App: $nome"
+
+    - name: Implantar bundle
+      shell: bash
+      run: databricks bundle deploy -t "${{ inputs.target }}" --auto-approve
+
+    - name: Publicar e iniciar o app
+      shell: bash
+      run: databricks bundle run app -t "${{ inputs.target }}"
+
+    - name: Ler nome e URL do app
+      id: app
+      shell: bash
+      run: |
+        set -euo pipefail
+        nome=$(databricks bundle summary -t "${{ inputs.target }}" -o json | jq -r '.resources.apps.app.name')
+        info=$(databricks apps get "$nome" -o json)
+        url=$(jq -r '.url // ""' <<<"$info")
+        estado=$(jq -r '.app_status.state // "?"' <<<"$info")
+        echo "name=$nome" >> "$GITHUB_OUTPUT"
+        echo "url=$url" >> "$GITHUB_OUTPUT"
+        {
+          echo "### App implantado em \`${{ inputs.target }}\`"
+          echo ""
+          echo "| | |"
+          echo "|---|---|"
+          echo "| App | \`$nome\` |"
+          echo "| Estado | $estado |"
+          echo "| Endereço | $url |"
+          echo "| Commit | \`${GITHUB_SHA::7}\` |"
+        } >> "$GITHUB_STEP_SUMMARY"
+        [[ "$estado" == "RUNNING" ]] || { echo "::error::App não está RUNNING (estado: $estado)"; exit 1; }
+
+    - name: Preparar smoke test
+      if: inputs.smoke-test == 'true'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: tests/smoke/package-lock.json
+
+    - name: Smoke test (Playwright)
+      if: inputs.smoke-test == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash .github/scripts/token-databricks.sh "$RUNNER_TEMP/smoke-token"
+        SMOKE_TOKEN=$(cat "$RUNNER_TEMP/smoke-token")
+        rm -f "$RUNNER_TEMP/smoke-token"
+        export SMOKE_TOKEN
+        cd tests/smoke
+        npm ci --no-audit --no-fund
+        npx playwright install --with-deps --only-shell chromium
+        npx playwright test -c playwright.config.ts
+      env:
+        SMOKE_URL: ${{ steps.app.outputs.url }}
+        CI: 'true'

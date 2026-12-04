@@ -1,0 +1,23 @@
+.DS_Store
+node_modules/
+/client/dist/
+/dist/
+/build/
+.env
+.databricks/
+.smoke-test/
+test-results/
+playwright-report/
+
+# Auto-generated types (endpoint-specific, varies per developer)
+shared/appkit-types/serving.d.ts
+
+*.tsbuildinfo
+.vscode/
+.idea/
+/terraform/.terraform/
+terraform/*.tfstate*
+terraform/*.tfvars
+!terraform/*.tfvars.example
+*.pem
+.databricks-bundle-schema.json

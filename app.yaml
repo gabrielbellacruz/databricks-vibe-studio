@@ -1,0 +1,26 @@
+# RASCUNHO (T1) — empacotamento final é do DevOps (T11).
+# Plataforma Vibe Studio como Databricks App: um processo serve /api e a SPA.
+command: ["python", "-m", "vibe_studio"]  # lê DATABRICKS_APP_PORT
+env:
+  - name: VS_AUTH_MODE
+    value: databricks_apps
+  - name: VS_LLM_PROVIDER
+    value: databricks
+  - name: VS_LLM_ENDPOINT
+    valueFrom: serving-endpoint
+  - name: VS_GITHUB_AUTH
+    value: app
+  - name: VS_GITHUB_APP_ID
+    value: "<github-app-id>"
+  - name: VS_GITHUB_INSTALLATION_ID
+    value: "<installation-id>"
+  - name: VS_GITHUB_APP_PRIVATE_KEY
+    valueFrom: github-app-key
+  - name: VS_DATABASE_URL
+    valueFrom: database
+  - name: VS_TEMPLATE_REPO
+    value: "<owner>/vibe-studio-app-template"
+  - name: VS_TECH_REVIEW_TEAM
+    value: "@<org>/<time-ti>"
+  - name: VS_PLATFORM_ADMINS
+    value: "<admin1@empresa.com,admin2@empresa.com>"

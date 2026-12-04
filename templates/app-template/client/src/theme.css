@@ -1,0 +1,21 @@
+/*
+ * Tema do app (estilo padrão da empresa).
+ * Para mudar a cor principal, altere apenas --brand-primary (e --brand-primary-foreground
+ * se o texto sobre a cor precisar ser escuro). Os componentes AppKit usam --primary.
+ * Veja skills/estilo/SKILL.md.
+ */
+:root {
+  --brand-primary: #ff3621;
+  --brand-primary-foreground: #ffffff;
+  --brand-navy: #1b3139;
+
+  --radius: 0.5rem;
+  --primary: var(--brand-primary);
+  --primary-foreground: var(--brand-primary-foreground);
+  --ring: var(--brand-primary);
+  --chart-1: var(--brand-primary);
+  --chart-2: #00a972;
+  --chart-3: #2272b4;
+  --chart-4: #ffab00;
+  --chart-5: #98102a;
+}

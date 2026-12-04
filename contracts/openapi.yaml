@@ -1,0 +1,1481 @@
+openapi: 3.1.0
+info:
+  title: Databricks Vibe Studio API
+  version: 1.0.0
+  description: |
+    API da plataforma Vibe Studio. Contrato entre `apps/web` (frontend) e `apps/api` (backend).
+    Convenções: JSON camelCase; IDs string; datas ISO-8601 UTC; erros RFC 7807
+    (`application/problem+json`); ações longas retornam `202` com `Operation` ou `Turn` + header `Location`.
+    Autenticação: feita pelo proxy do Databricks Apps (headers `X-Forwarded-*`); não há token na API.
+    Estados e textos da jornada: ver `contracts/state-machine.json`.
+servers:
+  - url: /api
+tags:
+  - name: system
+  - name: areas
+  - name: projects
+  - name: conversation
+  - name: files
+  - name: preview
+  - name: data
+  - name: publishing
+  - name: operations
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Liveness/readiness
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /me:
+    get:
+      tags: [system]
+      operationId: getMe
+      summary: Usuário atual e papéis por área
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /config:
+    get:
+      tags: [system]
+      operationId: getConfig
+      summary: Configuração pública para a UI (features, limites, disponibilidade de integrações)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicConfig' }
+
+  /areas:
+    get:
+      tags: [areas]
+      operationId: listAreas
+      summary: Áreas visíveis ao usuário
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Area' } }
+    post:
+      tags: [areas]
+      operationId: createArea
+      summary: Cria área (somente admins da plataforma)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AreaCreate' }
+      responses:
+        '201':
+          description: Criada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Area' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /areas/{areaId}:
+    parameters: [{ $ref: '#/components/parameters/AreaId' }]
+    get:
+      tags: [areas]
+      operationId: getArea
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Area' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [areas]
+      operationId: updateArea
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AreaUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Area' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+    delete:
+      tags: [areas]
+      operationId: deleteArea
+      summary: Remove a área (somente admin da plataforma; recusado se houver projetos não arquivados)
+      responses:
+        '204': { description: Removida }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: Área com projetos não arquivados (`code=area_not_empty`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /areas/{areaId}/members:
+    parameters: [{ $ref: '#/components/parameters/AreaId' }]
+    get:
+      tags: [areas]
+      operationId: listAreaMembers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AreaMember' } }
+    put:
+      tags: [areas]
+      operationId: replaceAreaMembers
+      summary: Substitui a lista de membros (admin da área)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/AreaMember' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AreaMember' } }
+        '403': { $ref: '#/components/responses/Problem' }
+
+  /templates:
+    get:
+      tags: [projects]
+      operationId: listTemplates
+      summary: Templates de app disponíveis e suas opções
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Template' } }
+
+  /projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      parameters:
+        - { name: areaId, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/ProjectState' } }
+        - { name: repo, in: query, description: 'Filtro exato owner/name do repo GitHub (usado pelo script de credenciais da TI — C5b)', schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Project' } }
+                  nextCursor: { type: [string, 'null'] }
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Cria projeto e dispara geração do repositório a partir do template
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectCreate' }
+      responses:
+        '202':
+          description: Projeto criado em `creating_repo`; acompanhar `operation`
+          headers:
+            Location: { schema: { type: string }, description: URL da operação }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project, operation]
+                properties:
+                  project: { $ref: '#/components/schemas/Project' }
+                  operation: { $ref: '#/components/schemas/Operation' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [projects]
+      operationId: getProject
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [projects]
+      operationId: updateProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [projects]
+      operationId: archiveProject
+      summary: Arquiva o projeto (não apaga repositório nem apps de staging/prod; para o app dev)
+      responses:
+        '204': { description: Arquivado }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/retry-setup:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    post:
+      tags: [projects]
+      operationId: retryProjectSetup
+      summary: Reexecuta a criação do repositório (estado `setup_failed`)
+      responses:
+        '202':
+          description: Aceito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/journey:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [projects]
+      operationId: getJourney
+      summary: View model do stepper das 5 etapas (calculado pelo backend a partir de state-machine.json)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Journey' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/activity:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [projects]
+      operationId: listActivity
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Activity' } }
+                  nextCursor: { type: [string, 'null'] }
+
+  /projects/{projectId}/messages:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [conversation]
+      operationId: listMessages
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Mensagens em ordem cronológica
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Message' } }
+                  nextCursor: { type: [string, 'null'] }
+    post:
+      tags: [conversation]
+      operationId: sendMessage
+      summary: Envia mensagem ao agente e inicia um turn assíncrono
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 8000 }
+      responses:
+        '202':
+          description: Turn enfileirado
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, turn]
+                properties:
+                  message: { $ref: '#/components/schemas/Message' }
+                  turn: { $ref: '#/components/schemas/Turn' }
+        '409':
+          description: Já existe turn ativo ou o estado não permite conversar (`code=turn_in_progress|invalid_transition`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: Assistente indisponível (sem modelo configurado ou endpoint fora do ar) — `code=llm_unavailable`
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /projects/{projectId}/turns/{turnId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/TurnId' }
+    get:
+      tags: [conversation]
+      operationId: getTurn
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Turn' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/turns/{turnId}/events:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/TurnId' }
+    get:
+      tags: [conversation]
+      operationId: listTurnEvents
+      summary: Eventos do turn a partir de um cursor (polling ~1 s)
+      parameters:
+        - name: after
+          in: query
+          description: Último `seq` recebido (exclusivo). Omitir para receber desde o início.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, turnStatus, lastSeq]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/TurnEvent' } }
+                  turnStatus: { $ref: '#/components/schemas/TurnStatus' }
+                  lastSeq: { type: integer }
+
+  /projects/{projectId}/turns/{turnId}/cancel:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/TurnId' }
+    post:
+      tags: [conversation]
+      operationId: cancelTurn
+      responses:
+        '202':
+          description: Cancelamento solicitado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Turn' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/versions:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [files]
+      operationId: listVersions
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Versões (mais recente primeiro)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AppVersion' } }
+                  nextCursor: { type: [string, 'null'] }
+
+  /projects/{projectId}/versions/{versionId}/files:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/VersionId' }
+    get:
+      tags: [files]
+      operationId: listFiles
+      summary: Lista plana de arquivos da versão (a UI monta a árvore)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versionId, items]
+                properties:
+                  versionId: { type: string }
+                  items: { type: array, items: { $ref: '#/components/schemas/FileEntry' } }
+
+  /projects/{projectId}/versions/{versionId}/files/content:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/VersionId' }
+    get:
+      tags: [files]
+      operationId: getFileContent
+      description: '`path` relativo e normalizado; `..`, absolutos, `\\` ou bytes nulos → 422 `code=invalid_path`.'
+      parameters:
+        - { name: path, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileContent' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/versions/{versionId}/diff:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/VersionId' }
+    get:
+      tags: [files]
+      operationId: getVersionDiff
+      parameters:
+        - name: against
+          in: query
+          description: ID da versão base; padrão = versão pai
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionDiff' }
+
+  /projects/{projectId}/versions/{versionId}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { $ref: '#/components/parameters/VersionId' }
+    post:
+      tags: [files]
+      operationId: restoreVersion
+      summary: Cria nova versão (source=restore) com o conteúdo da versão indicada
+      responses:
+        '201':
+          description: Nova versão criada e preview solicitado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppVersion' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/environments:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [preview]
+      operationId: listEnvironments
+      summary: Situação dos ambientes dev (prévia), staging (teste) e prod (oficial) — sempre os 3, nesta ordem
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Deployment' } }
+
+  /projects/{projectId}/preview:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [preview]
+      operationId: getPreview
+      responses:
+        '200':
+          description: Último deployment dev
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deployment' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [preview]
+      operationId: refreshPreview
+      summary: Reimplanta a prévia com a versão de rascunho atual
+      responses:
+        '202':
+          description: Aceito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deployment' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /data/warehouses:
+    get:
+      tags: [data]
+      operationId: listWarehouses
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Warehouse' } }
+
+  /data/catalogs:
+    get:
+      tags: [data]
+      operationId: listCatalogs
+      summary: Catálogos visíveis ao usuário (OBO)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/CatalogItem' } }
+
+  /data/catalogs/{catalog}/schemas:
+    parameters:
+      - { name: catalog, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [data]
+      operationId: listSchemas
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/CatalogItem' } }
+
+  /data/catalogs/{catalog}/schemas/{schema}/tables:
+    parameters:
+      - { name: catalog, in: path, required: true, schema: { type: string } }
+      - { name: schema, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [data]
+      operationId: listTables
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/TableSummary' } }
+
+  /data/tables/{fullName}:
+    parameters:
+      - name: fullName
+        in: path
+        required: true
+        description: catalog.schema.table
+        schema: { type: string, pattern: '^[^.]+\.[^.]+\.[^.]+$' }
+    get:
+      tags: [data]
+      operationId: getTable
+      parameters:
+        - { name: sample, in: query, description: Incluir até 10 linhas de amostra, schema: { type: boolean, default: false } }
+        - { name: warehouseId, in: query, description: 'Warehouse para a amostra (padrão: da área, depois VS_DEFAULT_WAREHOUSE_ID, depois o primeiro serverless visível ao usuário)', schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TableDetail' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/data-sources:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [data]
+      operationId: listDataSources
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataSources' }
+    put:
+      tags: [data]
+      operationId: replaceDataSources
+      summary: Define as tabelas e o warehouse usados pelo app (o usuário precisa ter SELECT); grava config/data-sources.json numa nova AppVersion (source=platform)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataSourcesUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataSources' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/publish:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    post:
+      tags: [publishing]
+      operationId: publishProject
+      summary: Commit + push em feature/vN e abre/atualiza PR para release/vN
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                summary: { type: string, maxLength: 2000, description: Descrição em linguagem de negócio (padrão = gerada pelo agente) }
+      responses:
+        '202':
+          description: Aceito
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '409':
+          description: Estado inválido, publicação em andamento ou conflito com alterações feitas no GitHub (`code=invalid_transition|operation_in_progress|git_conflict`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /projects/{projectId}/releases:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [publishing]
+      operationId: listReleases
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Release' } }
+
+  /projects/{projectId}/pull-requests:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [publishing]
+      operationId: listPullRequests
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PullRequest' } }
+
+  /projects/{projectId}/approvals:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    get:
+      tags: [publishing]
+      operationId: listApprovals
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Approval' } }
+    post:
+      tags: [publishing]
+      operationId: decideApproval
+      summary: Aprovação do negócio da versão em staging (papel business_approver)
+      description: Retorna 403 `code=segregation_of_duties` se o aprovador publicou algum commit da release (exceto adminOverride por admin).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalCreate' }
+      responses:
+        '202':
+          description: Decisão registrada; se aprovada, a promoção para prod é disparada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approval]
+                properties:
+                  approval: { $ref: '#/components/schemas/Approval' }
+                  operation: { $ref: '#/components/schemas/Operation' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/staging/retry:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    post:
+      tags: [publishing]
+      operationId: retryStaging
+      summary: Reexecuta o deploy de staging do mesmo sha (estado staging_failed; ex. depois que a TI liberou a credencial)
+      responses:
+        '202':
+          description: Aceito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/promote/retry:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    post:
+      tags: [publishing]
+      operationId: retryPromotion
+      summary: Reexecuta o deploy de prod (estado prod_failed)
+      responses:
+        '202':
+          description: Aceito
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /projects/{projectId}/sync:
+    parameters: [{ $ref: '#/components/parameters/ProjectId' }]
+    post:
+      tags: [publishing]
+      operationId: syncProject
+      summary: Força leitura imediata de PRs, workflows e apps e aplica transições
+      responses:
+        '200':
+          description: Projeto atualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+
+  /operations/{operationId}:
+    parameters:
+      - { name: operationId, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [operations]
+      operationId: getOperation
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+components:
+  parameters:
+    AreaId: { name: areaId, in: path, required: true, schema: { type: string } }
+    ProjectId: { name: projectId, in: path, required: true, schema: { type: string } }
+    TurnId: { name: turnId, in: path, required: true, schema: { type: string } }
+    VersionId:
+      name: versionId
+      in: path
+      required: true
+      description: ID da versão ou `draft` (versão de rascunho atual)
+      schema: { type: string }
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+
+  responses:
+    Problem:
+      description: Erro (RFC 7807)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [title, status, code]
+      properties:
+        type: { type: string, default: about:blank }
+        title: { type: string, description: Mensagem curta em linguagem de negócio }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          description: Código estável para a UI
+          examples: [invalid_transition, forbidden_role, segregation_of_duties, invalid_path, turn_in_progress, operation_in_progress, git_conflict, protected_path_changed, github_plan, deploy_capacity, deploy_credentials_pending, area_not_empty, slug_taken, concurrent_update, interrupted, not_found, validation_error, github_error, databricks_error, unauthenticated, llm_unavailable, internal_error]
+        paths:
+          type: array
+          items: { type: string }
+          description: Arquivos envolvidos (em protected_path_changed e git_conflict)
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string, description: Nome camelCase do campo do corpo (ex. techReviewTeam) }
+              message: { type: string }
+
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        checks:
+          type: object
+          additionalProperties: { type: string, enum: [ok, error, skipped] }
+
+    Role:
+      type: string
+      enum: [maker, tech_reviewer, business_approver, admin]
+
+    Me:
+      type: object
+      required: [email, displayName, isPlatformAdmin, areas]
+      properties:
+        email: { type: string, format: email }
+        displayName: { type: string }
+        isPlatformAdmin: { type: boolean }
+        areas:
+          type: array
+          items:
+            type: object
+            required: [areaId, roles]
+            properties:
+              areaId: { type: string }
+              roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+
+    PublicConfig:
+      type: object
+      required: [authMode, llmAvailable, githubConfigured, limits]
+      properties:
+        authMode: { type: string, enum: [databricks_apps, alb_oidc, dev] }
+        llmAvailable: { type: boolean }
+        githubConfigured: { type: boolean }
+        workspaceHost: { type: string }
+        limits:
+          type: object
+          properties:
+            maxMessageChars: { type: integer }
+            maxFileBytes: { type: integer }
+            turnPollIntervalMs: { type: integer }
+            operationPollIntervalMs: { type: integer }
+
+    Area:
+      type: object
+      required: [id, name, slug, githubOwner, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string, pattern: '^[a-z0-9-]{2,30}$' }
+        description: { type: string }
+        githubOwner: { type: string, description: Org ou usuário GitHub onde os repos são criados }
+        defaultCatalog: { type: string }
+        defaultSchema: { type: string }
+        defaultWarehouseId: { type: string }
+        stagingWorkspaceHost: { type: string, format: uri, description: Host do workspace de staging (padrão = workspace da plataforma) }
+        prodWorkspaceHost: { type: string, format: uri, description: Host do workspace de prod (padrão = workspace da plataforma) }
+        stagingWarehouseId: { type: [string, 'null'], description: 'Warehouse do workspace de staging (obrigatório se stagingWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment staging' }
+        prodWarehouseId: { type: [string, 'null'], description: 'Warehouse do workspace de prod (obrigatório se prodWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment prod' }
+        techReviewTeam:
+          type: [string, 'null']
+          pattern: '^@[A-Za-z0-9-]+(/[A-Za-z0-9._-]+)?$'
+          description: Dono (usuário ou org/time) que substitui o placeholder @OWNER/TECH-TEAM no CODEOWNERS dos repos da área. Padrão = VS_TECH_REVIEW_TEAM; senão @githubOwner (só se githubOwner for usuário — para org é obrigatório, 422).
+        myRoles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        warnings:
+          type: array
+          readOnly: true
+          description: Avisos não bloqueantes, só na resposta de POST/PATCH (ex. host_unverified — não foi possível verificar o workspace a partir da plataforma)
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code: { type: string, examples: [host_unverified] }
+              field: { type: string }
+              message: { type: string }
+        projectCount: { type: integer }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    AreaCreate:
+      type: object
+      required: [name, slug, githubOwner]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        slug: { type: string, pattern: '^[a-z0-9-]{2,30}$' }
+        description: { type: string, maxLength: 500 }
+        githubOwner: { type: string }
+        defaultCatalog: { type: string }
+        defaultSchema: { type: string }
+        defaultWarehouseId: { type: string }
+        stagingWorkspaceHost: { type: string, format: uri, description: Host do workspace de staging (padrão = workspace da plataforma) }
+        prodWorkspaceHost: { type: string, format: uri, description: Host do workspace de prod (padrão = workspace da plataforma) }
+        stagingWarehouseId: { type: [string, 'null'], description: 'Warehouse do workspace de staging (obrigatório se stagingWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment staging' }
+        prodWarehouseId: { type: [string, 'null'], description: 'Warehouse do workspace de prod (obrigatório se prodWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment prod' }
+        techReviewTeam:
+          type: [string, 'null']
+          pattern: '^@[A-Za-z0-9-]+(/[A-Za-z0-9._-]+)?$'
+          description: Dono (usuário ou org/time) que substitui o placeholder @OWNER/TECH-TEAM no CODEOWNERS dos repos da área. Padrão = VS_TECH_REVIEW_TEAM; senão @githubOwner (só se githubOwner for usuário — para org é obrigatório, 422).
+
+    AreaUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
+        defaultCatalog: { type: string }
+        defaultSchema: { type: string }
+        defaultWarehouseId: { type: string }
+        stagingWorkspaceHost: { type: string, format: uri, description: Host do workspace de staging (padrão = workspace da plataforma) }
+        prodWorkspaceHost: { type: string, format: uri, description: Host do workspace de prod (padrão = workspace da plataforma) }
+        stagingWarehouseId: { type: [string, 'null'], description: 'Warehouse do workspace de staging (obrigatório se stagingWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment staging' }
+        prodWarehouseId: { type: [string, 'null'], description: 'Warehouse do workspace de prod (obrigatório se prodWorkspaceHost ≠ workspace da plataforma); gravado como DATABRICKS_WAREHOUSE_ID do Environment prod' }
+        techReviewTeam:
+          type: [string, 'null']
+          pattern: '^@[A-Za-z0-9-]+(/[A-Za-z0-9._-]+)?$'
+          description: Dono (usuário ou org/time) que substitui o placeholder @OWNER/TECH-TEAM no CODEOWNERS dos repos da área. Padrão = VS_TECH_REVIEW_TEAM; senão @githubOwner (só se githubOwner for usuário — para org é obrigatório, 422).
+
+    AreaMember:
+      type: object
+      required: [email, roles]
+      properties:
+        email: { type: string, format: email }
+        displayName: { type: string }
+        roles: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Role' } }
+
+    Template:
+      type: object
+      required: [id, name, repo, options]
+      properties:
+        id: { type: string, examples: [appkit-default] }
+        name: { type: string }
+        description: { type: string }
+        repo: { type: string, description: owner/name do repo template }
+        options:
+          type: array
+          items:
+            type: object
+            required: [key, label, type]
+            properties:
+              key: { type: string, examples: [style.theme, database] }
+              label: { type: string }
+              type: { type: string, enum: [select, boolean, text] }
+              choices:
+                type: array
+                items:
+                  type: object
+                  required: [value, label]
+                  properties:
+                    value: { type: string }
+                    label: { type: string }
+              default: {}
+
+    ProjectState:
+      type: string
+      description: Ver contracts/state-machine.json
+      enum: [creating_repo, setup_failed, building, publishing, changes_requested, in_tech_review, deploying_staging, staging_failed, in_business_review, promoting, deploying_prod, prod_failed, live]
+
+    ActionId:
+      type: string
+      enum: [retry_setup, send_message, select_data, restore_version, refresh_preview, publish, approve, reject, retry_promotion, retry_staging, sync]
+
+    Project:
+      type: object
+      required: [id, areaId, name, slug, state, stage, allowedActions, currentReleaseNumber, createdBy, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        areaId: { type: string }
+        name: { type: string }
+        slug: { type: string, pattern: '^[a-z][a-z0-9-]{1,19}$' }
+        description: { type: string }
+        templateId: { type: string }
+        options: { type: object, additionalProperties: true }
+        state: { $ref: '#/components/schemas/ProjectState' }
+        stage: { type: integer, minimum: 1, maximum: 5 }
+        allowedActions:
+          type: array
+          description: Ações permitidas para o usuário atual no estado atual (estado × papel)
+          items: { $ref: '#/components/schemas/ActionId' }
+        repo:
+          type: [object, 'null']
+          properties:
+            id: { type: integer, format: int64, description: ID numérico do repo no GitHub (compõe o subject OIDC — C5) }
+            ownerId: { type: integer, format: int64, description: ID numérico do owner no GitHub }
+            owner: { type: string }
+            name: { type: string }
+            url: { type: string, format: uri }
+            defaultBranch: { type: string }
+        appNames:
+          type: object
+          properties:
+            dev: { type: string }
+            staging: { type: string }
+            prod: { type: string }
+        currentReleaseNumber: { type: integer, minimum: 1 }
+        draftVersionId: { type: [string, 'null'] }
+        liveVersionNumber: { type: [integer, 'null'], description: Número da release no ar em prod }
+        activeTurnId: { type: [string, 'null'] }
+        activeOperationId: { type: [string, 'null'] }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ProjectCreate:
+      type: object
+      required: [areaId, name]
+      properties:
+        areaId: { type: string }
+        name: { type: string, minLength: 2, maxLength: 80 }
+        slug: { type: string, pattern: '^[a-z][a-z0-9-]{1,19}$', description: 'Padrão = derivado do nome. Único na instalação inteira (nomes de app são globais no workspace) — 409 slug_taken' }
+        description: { type: string, maxLength: 2000, description: Ideia inicial; vira a primeira mensagem do chat }
+        templateId: { type: string, default: appkit-default }
+        options: { type: object, additionalProperties: true }
+        repoVisibility: { type: string, enum: [private, internal, public], description: 'Padrão = VS_DEFAULT_REPO_VISIBILITY (private). Privado exige GitHub Team/Pro/Enterprise para rulesets/CODEOWNERS/Environments.' }
+
+    ProjectUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        description: { type: string, maxLength: 2000 }
+
+    StageStatus:
+      type: string
+      enum: [done, current, error, upcoming]
+
+    Journey:
+      type: object
+      required: [projectId, state, currentStage, title, whatNow, nextSteps, waitingOn, stages, actions]
+      properties:
+        projectId: { type: string }
+        state: { $ref: '#/components/schemas/ProjectState' }
+        currentStage: { type: integer, minimum: 1, maximum: 5 }
+        title: { type: string, description: Título do momento atual (pt-BR) }
+        whatNow: { type: string, description: O que fazer agora (pt-BR) }
+        nextSteps: { type: array, items: { type: string } }
+        waitingOn: { type: string, enum: [user, system, tech_reviewer, business_approver, none] }
+        releaseNumber: { type: integer }
+        liveVersionNumber: { type: [integer, 'null'] }
+        stages:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            type: object
+            required: [number, id, label, description, status]
+            properties:
+              number: { type: integer }
+              id: { type: string, enum: [start, build, tech_review, business_review, live] }
+              label: { type: string }
+              description: { type: string }
+              status: { $ref: '#/components/schemas/StageStatus' }
+              completedAt: { type: [string, 'null'], format: date-time }
+        actions:
+          type: array
+          description: Ações do estado atual com habilitação para o usuário corrente
+          items:
+            type: object
+            required: [id, label, enabled]
+            properties:
+              id: { $ref: '#/components/schemas/ActionId' }
+              label: { type: string }
+              enabled: { type: boolean }
+              disabledReason: { type: string }
+        links:
+          type: object
+          description: Atalhos relevantes ao momento
+          properties:
+            previewUrl: { type: [string, 'null'] }
+            stagingUrl: { type: [string, 'null'] }
+            prodUrl: { type: [string, 'null'] }
+            pullRequestUrl: { type: [string, 'null'] }
+            repoUrl: { type: [string, 'null'] }
+        notices:
+          type: array
+          description: Avisos não bloqueantes do momento (ex. deploy_credentials_pending)
+          items:
+            type: object
+            required: [kind, title]
+            properties:
+              kind: { type: string, examples: [deploy_credentials_pending, governance_alert] }
+              title: { type: string }
+              detail: { type: string }
+        lastError:
+          type: [object, 'null']
+          properties:
+            title: { type: string }
+            detail: { type: string }
+            at: { type: string, format: date-time }
+
+    Activity:
+      type: object
+      required: [id, at, kind, title]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        actor: { type: string, description: 'e-mail, system ou github' }
+        kind: { type: string, examples: [project_created, version_created, published, review_changes_requested, staging_deployed, approved, rejected, prod_deployed, governance_alert, deploy_credential_removed, deploy_credentials_pending, deploy_credentials_ready, protection_updated] }
+        title: { type: string, description: Frase em linguagem de negócio }
+        details: { type: object, additionalProperties: true }
+
+    Message:
+      type: object
+      required: [id, role, content, createdAt]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [user, assistant, system] }
+        content: { type: string, description: Markdown }
+        author: { type: string }
+        turnId: { type: [string, 'null'] }
+        versionId: { type: [string, 'null'], description: Versão criada por este turn (mensagens do assistente) }
+        createdAt: { type: string, format: date-time }
+
+    TurnStatus:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled]
+
+    Turn:
+      type: object
+      required: [id, projectId, status, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        status: { $ref: '#/components/schemas/TurnStatus' }
+        userMessageId: { type: string }
+        baseVersionId: { type: string }
+        resultVersionId: { type: [string, 'null'] }
+        error: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+
+    TurnEvent:
+      type: object
+      required: [seq, type, at, data]
+      properties:
+        seq: { type: integer, minimum: 1 }
+        type:
+          type: string
+          enum: [status, assistant_delta, assistant_message, tool_call, file_changed, version_created, preview_status, error, done]
+        at: { type: string, format: date-time }
+        data:
+          type: object
+          description: |
+            Por tipo:
+            - status: { status: TurnStatus, label: string }
+            - assistant_delta: { text: string }
+            - assistant_message: { messageId: string, content: string }
+            - tool_call: { tool: string, label: string (negócio, ex. "Criando gráfico de vendas"), status: started|finished|failed }
+            - file_changed: { path: string, change: added|modified|deleted }
+            - version_created: { versionId: string, number: integer, summary: string }
+            - preview_status: { deploymentId: string, status: DeploymentStatus }
+            - error: { title: string, detail: string }
+            - done: { status: TurnStatus }
+          additionalProperties: true
+
+    AppVersion:
+      type: object
+      required: [id, number, source, createdAt]
+      properties:
+        id: { type: string }
+        number: { type: integer, minimum: 1 }
+        parentId: { type: [string, 'null'] }
+        source: { type: string, enum: [template, agent, restore, github_sync, platform], description: 'platform = alteração feita pela plataforma (ex.: PUT /data-sources grava config/data-sources.json)' }
+        summary: { type: string, description: O que mudou, em linguagem de negócio }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        commitSha: { type: [string, 'null'] }
+        isDraft: { type: boolean, description: É a versão de rascunho atual }
+        stats:
+          type: object
+          properties:
+            filesAdded: { type: integer }
+            filesModified: { type: integer }
+            filesDeleted: { type: integer }
+
+    FileEntry:
+      type: object
+      required: [path, size, sha]
+      properties:
+        path: { type: string, examples: [client/src/App.tsx] }
+        size: { type: integer }
+        sha: { type: string }
+        language: { type: string, examples: [typescript, sql, yaml, markdown] }
+        protected: { type: boolean, description: Arquivo que o agente não altera (CI, terraform, bundle) }
+        changedInVersion: { type: [string, 'null'], enum: [added, modified, null] }
+
+    FileContent:
+      type: object
+      required: [path, encoding, content, size]
+      properties:
+        path: { type: string }
+        encoding: { type: string, enum: [utf-8, base64] }
+        content: { type: string }
+        size: { type: integer }
+        language: { type: string }
+
+    VersionDiff:
+      type: object
+      required: [versionId, againstVersionId, files]
+      properties:
+        versionId: { type: string }
+        againstVersionId: { type: [string, 'null'] }
+        files:
+          type: array
+          items:
+            type: object
+            required: [path, change]
+            properties:
+              path: { type: string }
+              change: { type: string, enum: [added, modified, deleted] }
+              patch: { type: string, description: Unified diff (omitido para binários) }
+
+    Environment:
+      type: string
+      enum: [dev, staging, prod]
+
+    DeploymentStatus:
+      type: string
+      enum: [not_deployed, pending, deploying, ready, failed, stopped]
+      description: not_deployed = ambiente nunca publicado (statusLabel 'Ainda não publicado'); stopped = app existente parado (ex. dev ocioso)
+
+    Deployment:
+      type: object
+      required: [environment, status]
+      properties:
+        id: { type: string }
+        environment: { $ref: '#/components/schemas/Environment' }
+        label: { type: string, description: 'Prévia | Ambiente de teste | Ambiente oficial' }
+        status: { $ref: '#/components/schemas/DeploymentStatus' }
+        statusLabel: { type: string, description: Texto de negócio do status }
+        appName: { type: string }
+        url: { type: [string, 'null'] }
+        versionId: { type: [string, 'null'] }
+        versionNumber: { type: [integer, 'null'] }
+        releaseNumber: { type: [integer, 'null'] }
+        commitSha: { type: [string, 'null'] }
+        workflowRunUrl: { type: [string, 'null'] }
+        message: { type: [string, 'null'], description: Detalhe do erro ou do andamento }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+
+    Warehouse:
+      type: object
+      required: [id, name, state]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        state: { type: string }
+        serverless: { type: boolean }
+
+    CatalogItem:
+      type: object
+      required: [name, fullName]
+      properties:
+        name: { type: string }
+        fullName: { type: string }
+        comment: { type: [string, 'null'] }
+
+    TableSummary:
+      type: object
+      required: [name, fullName, tableType]
+      properties:
+        name: { type: string }
+        fullName: { type: string }
+        tableType: { type: string, examples: [MANAGED, EXTERNAL, VIEW, METRIC_VIEW] }
+        comment: { type: [string, 'null'] }
+
+    TableDetail:
+      allOf:
+        - $ref: '#/components/schemas/TableSummary'
+        - type: object
+          required: [columns]
+          properties:
+            columns:
+              type: array
+              items:
+                type: object
+                required: [name, type]
+                properties:
+                  name: { type: string }
+                  type: { type: string }
+                  comment: { type: [string, 'null'] }
+                  nullable: { type: boolean }
+            sample:
+              type: [object, 'null']
+              properties:
+                columns: { type: array, items: { type: string } }
+                rows: { type: array, items: { type: array, items: {} } }
+
+    DataSources:
+      type: object
+      required: [tables]
+      properties:
+        warehouseId: { type: [string, 'null'] }
+        tables:
+          type: array
+          items:
+            type: object
+            required: [fullName]
+            properties:
+              fullName: { type: string }
+              addedBy: { type: string }
+              addedAt: { type: string, format: date-time }
+              columns:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    type: { type: string }
+
+    DataSourcesUpdate:
+      type: object
+      required: [tables]
+      properties:
+        warehouseId: { type: string }
+        tables:
+          type: array
+          maxItems: 20
+          items: { type: string, pattern: '^[^.]+\.[^.]+\.[^.]+$' }
+
+    Release:
+      type: object
+      required: [id, number, featureBranch, releaseBranch, state]
+      properties:
+        id: { type: string }
+        number: { type: integer }
+        featureBranch: { type: string, examples: [feature/v1] }
+        releaseBranch: { type: string, examples: [release/v1] }
+        state: { type: string, enum: [open, in_staging, approved, live, abandoned] }
+        versionId: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        liveAt: { type: [string, 'null'], format: date-time }
+
+    PullRequest:
+      type: object
+      required: [id, kind, number, url, head, base, state]
+      properties:
+        id: { type: string }
+        releaseNumber: { type: integer }
+        kind: { type: string, enum: [feature_to_release, release_to_main] }
+        number: { type: integer }
+        url: { type: string, format: uri }
+        title: { type: string }
+        head: { type: string }
+        base: { type: string }
+        headSha: { type: string }
+        state: { type: string, enum: [open, merged, closed] }
+        reviewState: { type: string, enum: [pending, approved, changes_requested] }
+        checksState: { type: string, enum: [pending, success, failure, none] }
+        reviewers: { type: array, items: { type: string } }
+        lastReviewComment: { type: [string, 'null'] }
+        updatedAt: { type: string, format: date-time }
+
+    Approval:
+      type: object
+      required: [id, releaseNumber, decision, approverEmail, at]
+      properties:
+        id: { type: string }
+        releaseNumber: { type: integer }
+        decision: { type: string, enum: [approved, rejected] }
+        comment: { type: [string, 'null'] }
+        approverEmail: { type: string, format: email }
+        adminOverride: { type: boolean, description: Aprovação feita por admin que publicou a release (segregação de funções, auditado) }
+        at: { type: string, format: date-time }
+
+    ApprovalCreate:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approved, rejected] }
+        comment: { type: string, maxLength: 2000, description: Obrigatório quando rejected (validado no backend) }
+        adminOverride:
+          type: boolean
+          default: false
+          description: Somente admin da área. Permite aprovar sendo autor da release (segregação de funções); exige comment; auditado.
+
+    Operation:
+      type: object
+      required: [id, kind, status, progress, createdAt]
+      properties:
+        id: { type: string }
+        projectId: { type: [string, 'null'] }
+        kind: { type: string, enum: [create_project, retry_setup, publish, promote, retry_promotion, retry_staging, sync] }
+        status: { type: string, enum: [pending, running, succeeded, failed] }
+        progress: { type: integer, minimum: 0, maximum: 100 }
+        step: { type: string, description: Passo atual em linguagem de negócio }
+        result: { type: [object, 'null'], additionalProperties: true }
+        error: { oneOf: [{ $ref: '#/components/schemas/Problem' }, { type: 'null' }] }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }

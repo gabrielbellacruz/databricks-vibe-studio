@@ -1,0 +1,29 @@
+terraform {
+  required_version = ">= 1.6"
+  required_providers {
+    databricks = {
+      source  = "databricks/databricks"
+      version = "~> 1.146"
+    }
+  }
+}
+
+# Conta Databricks: SPs, atribuições a workspaces e papéis (admin da conta).
+provider "databricks" {
+  alias      = "account"
+  host       = "https://accounts.cloud.databricks.com"
+  account_id = var.databricks_account_id
+  profile    = var.account_profile
+}
+
+provider "databricks" {
+  alias   = "staging"
+  host    = var.staging.workspace_host
+  profile = var.staging.profile
+}
+
+provider "databricks" {
+  alias   = "prod"
+  host    = var.prod.workspace_host
+  profile = var.prod.profile
+}

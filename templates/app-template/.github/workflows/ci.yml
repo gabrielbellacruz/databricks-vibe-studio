@@ -1,0 +1,103 @@
+# CI de todo PR e push. O job "ci" é o status check obrigatório nos rulesets de release/** e main.
+# Não usa credenciais do Databricks: lint, tipos, testes (com o kit de testes do AppKit),
+# build e validação offline do bundle. A validação completa do bundle roda no deploy.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'release/**', 'feature/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Conferir CODEOWNERS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          # No repositório template o placeholder é esperado; em repositórios de projeto ele
+          # precisa ter sido substituído, senão o GitHub ignora a linha e a revisão da TI some.
+          if [[ "$(gh api "repos/$REPO" --jq .is_template)" == "true" ]]; then
+            echo "Repositório template: placeholder @OWNER/TECH-TEAM permitido."
+            exit 0
+          fi
+          if grep -q '@OWNER/TECH-TEAM' CODEOWNERS; then
+            echo "::error file=CODEOWNERS::Placeholder @OWNER/TECH-TEAM não substituído pelo time de TI."
+            exit 1
+          fi
+          erros=$(gh api "repos/$REPO/codeowners/errors?ref=$REF" --jq '.errors | length')
+          if [[ "$erros" != "0" ]]; then
+            gh api "repos/$REPO/codeowners/errors?ref=$REF" --jq '.errors[] | "::error file=CODEOWNERS,line=\(.line)::\(.message)"'
+            exit 1
+          fi
+          echo "CODEOWNERS válido."
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar Databricks CLI
+        uses: databricks/setup-cli@e1dad86b08f6ea07707aea128ec4bfa76af8db55 # v1.28.0
+        with:
+          version: 1.28.0
+
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Verificar tipos
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Testes (contrato, unidade e integração)
+        run: npm run test
+
+      - name: Validar bundle (offline)
+        run: npm run validate:bundle
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Validar Terraform (offline)
+        working-directory: terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "### Verificações do app"
+            echo ""
+            echo "Lint, tipos, build, testes, bundle e Terraform: **${{ job.status }}**"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,8 @@
+{
+  "name": "vibe-smoke-tests",
+  "private": true,
+  "description": "Smoke test pós-deploy (Playwright). Instalado só no CI; não vai para o app.",
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

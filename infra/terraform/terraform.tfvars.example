@@ -1,0 +1,21 @@
+# Copie para terraform.tfvars (ignorado pelo git). Nada aqui é segredo.
+databricks_account_id = "00000000-0000-0000-0000-000000000000"
+account_profile       = "minha-conta"
+installation_id       = "vs1a2b3c4d"            # o mesmo VS_INSTALLATION_ID exibido pelo instalador
+
+# Opcional, depois da 1ª instalação (scripts/install.sh imprime): atribui o SP da plataforma aos workspaces
+platform_app_sp_application_id = "11111111-2222-3333-4444-555555555555"
+
+staging = {
+  workspace_host = "https://dbc-xxxxxxxx-xxxx.cloud.databricks.com"
+  workspace_id   = 1111111111111111
+  profile        = "workspace-staging"
+  pool_size      = 1                              # cada SP atende até 20 repositórios
+}
+
+prod = {
+  workspace_host = "https://dbc-yyyyyyyy-yyyy.cloud.databricks.com"
+  workspace_id   = 2222222222222222
+  profile        = "workspace-prod"
+  pool_size      = 1
+}

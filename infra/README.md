@@ -1,0 +1,34 @@
+# Infra: instalação da plataforma
+
+| Caminho | Para quê |
+|---|---|
+| `../databricks.yml` | Bundle da plataforma (Databricks App `vibe-studio` + recursos: endpoint Claude, warehouse, secret do GitHub, Lakebase) |
+| `../scripts/build-app.sh` | Monta `build/app` (backend Python + SPA compilada + contratos + `requirements.txt` com hashes) |
+| `../scripts/install.sh` | Instalador: preflight → secret scope → Lakebase → build → deploy → verificação |
+| `../scripts/instalacao.env.example` | Configuração do instalador (sem segredos) |
+| `terraform/` | **Infra da instalação** (opcional, admin da conta): pool de SPs de deploy por ambiente, entitlements e atribuições a workspaces. A plataforma **não** recebe papel na conta |
+| `scripts/publicar-credencial.sh` | **Liberação de cada projeto pela TI** (admin da conta): cria as federation policies OIDC do repositório nos SPs do pool, com conferências fail-closed (owner permitido, topic, repo.id registrado na plataforma, pool por ambiente) |
+| `docker/` | Imagem para instalação fora do Databricks Apps (AWS ECS/Fargate + ALB OIDC) |
+| `monitoring/` | Consulta para alerta de auditoria (credenciais/federation policies dos SPs de deploy) |
+
+## Ordem da instalação
+
+1. **Pré-requisitos dos workspaces** (plataforma, staging, prod): metastore do Unity Catalog e
+   `enable_obo_user_apps=true`. O instalador confere: `scripts/install.sh --profile <p> --preflight-only`.
+2. **Repositório template**: crie a partir de `templates/app-template` (ou faça fork do template publicado),
+   marque como *template* e crie a event policy de `pull_request_target` (veja `templates/app-template/terraform/README.md`).
+3. **GitHub App** (recomendado) instalado na org, ou PAT fine-grained. Grave a chave/token no secret scope:
+   `databricks secrets put-secret vibe-studio github-token -p <perfil>`.
+4. **Pool de SPs de deploy**: `cd infra/terraform && terraform apply`. Copie as saídas para `scripts/instalacao.env`.
+   Se o grupo `users` não tiver `CAN_USE` no warehouse de staging/prod, conceda a cada SP do pool (no
+   workspace do seu ambiente), sem substituir o ACL:
+   `databricks permissions update warehouses <id> -p <perfil> --json '{"access_control_list":[{"service_principal_name":"<appId>","permission_level":"CAN_USE"}]}'`
+5. **Plataforma**: `scripts/install.sh --profile <perfil> --target prod --config scripts/instalacao.env`.
+6. **(Opcional) SP da plataforma nos workspaces de staging/prod** para o preflight: preencha
+   `platform_app_sp_application_id` em `infra/terraform/terraform.tfvars` e rode `terraform apply` de novo.
+7. **A cada projeto novo**, quando a plataforma mostrar "Aguardando a equipe de tecnologia liberar a
+   publicação", a TI roda `infra/scripts/publicar-credencial.sh --repo <owner/repo> ...` (veja `--help`).
+   Criar federation policies exige **admin da conta**, privilégio que a plataforma não tem por desenho.
+   Evolução documentada (não na v1): modo por owner com sub OIDC customizado, só para org dedicada.
+
+Atualizar a plataforma: repita o passo 5 (idempotente).

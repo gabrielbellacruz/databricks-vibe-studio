@@ -1,0 +1,99 @@
+# Databricks Asset Bundle da PLATAFORMA Databricks Vibe Studio (um Databricks App).
+#
+# Instalação recomendada: scripts/install.sh (preflight → secret → Lakebase → build → deploy).
+# Manual:
+#   scripts/build-app.sh
+#   databricks bundle deploy -t <target> -p <perfil> --var-file <arquivo>   (ou --var k=v / BUNDLE_VAR_k)
+#   databricks bundle run vibe_studio -t <target> -p <perfil>
+#
+# O app roda o artefato montado em build/app (backend Python + SPA pré-compilada). O host do
+# workspace vem do perfil/DATABRICKS_HOST. Nenhum segredo neste arquivo: a credencial do GitHub
+# fica num secret scope e entra no app como recurso `secret`.
+bundle:
+  name: vibe-studio
+  databricks_cli_version: '>= 0.250.0'
+
+sync:
+  # Só o artefato vai para o workspace (build/ é ignorado pelo git).
+  paths:
+    - ./build/app
+  include:
+    - build/app/**
+
+variables:
+  app_name:
+    description: Nome do Databricks App da plataforma
+    default: vibe-studio
+  app_users_group:
+    description: Grupo que pode abrir a plataforma (papéis finos ficam nas áreas)
+    default: users
+  # Recursos do workspace
+  llm_endpoint:
+    description: Endpoint do Model Serving com Claude (ex. databricks-claude-opus-5-5)
+    default: databricks-claude-opus-5-5
+  warehouse_id:
+    description: SQL Warehouse padrão (amostras de dados e prévias)
+  secret_scope:
+    description: Secret scope com a credencial do GitHub
+    default: vibe-studio
+  github_secret_key:
+    description: Chave no secret scope (token PAT fine-grained ou chave privada do GitHub App)
+    default: github-token
+  lakebase_branch:
+    description: Branch do Lakebase (projects/<id>/branches/<id>)
+  lakebase_database:
+    description: Database do Lakebase (projects/<id>/branches/<id>/databases/<id>)
+
+resources:
+  apps:
+    vibe_studio:
+      name: ${var.app_name}
+      description: Databricks Vibe Studio — crie apps de dados conversando
+      source_code_path: ./build/app
+      lifecycle:
+        started: true
+      # Token do usuário (OBO): navegar no Unity Catalog e ler amostras com a permissão de quem usa.
+      user_api_scopes:
+        - sql
+        - catalog.catalogs:read
+        - catalog.schemas:read
+        - catalog.tables:read
+      resources:
+        - name: serving-endpoint
+          serving_endpoint:
+            name: ${var.llm_endpoint}
+            permission: CAN_QUERY
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+        - name: github-secret
+          secret:
+            scope: ${var.secret_scope}
+            key: ${var.github_secret_key}
+            permission: READ
+        - name: database
+          postgres:
+            branch: ${var.lakebase_branch}
+            database: ${var.lakebase_database}
+            permission: CAN_CONNECT_AND_CREATE
+      # command e env ficam em build/app/app.yaml, gerado pelo instalador (scripts/install.sh) só com
+      # as variáveis preenchidas (o runtime recusa env sem valor).
+      permissions:
+        - group_name: ${var.app_users_group}
+          level: CAN_USE
+
+targets:
+  # Instalação de teste do time (workspace de teste). Configuração em
+  # scripts/instalacao.env (instalador), não aqui.
+  test:
+    default: true
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+
+  # Instalação de um cliente: copie este target, ou passe tudo via --var-file / BUNDLE_VAR_*.
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

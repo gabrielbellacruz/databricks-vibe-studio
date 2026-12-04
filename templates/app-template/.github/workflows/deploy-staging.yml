@@ -1,0 +1,49 @@
+# Implanta no ambiente de TESTE (staging) a cada merge em release/**.
+# O GitHub Environment "staging" só aceita deploys de release/* (deployment branch policy) e
+# a federation policy do service principal de staging só confia em
+# repo:<owner>/<repo>:environment:staging.
+name: deploy-staging
+
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy-staging
+    # A criação da branch release/vN (feita pela plataforma a partir de main) não implanta:
+    # só merges de feature/vN (ou execução manual).
+    if: github.event_name == 'workflow_dispatch' || !github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: staging
+      url: ${{ steps.deploy.outputs.app-url }}
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      DATABRICKS_TOKEN_AUDIENCE: ${{ vars.DATABRICKS_TOKEN_AUDIENCE }}
+      BUNDLE_VAR_warehouse_id: ${{ vars.DATABRICKS_WAREHOUSE_ID }}
+      VS_APP_NAME: ${{ vars.VS_APP_NAME }}
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Implantar em staging
+        id: deploy
+        uses: ./.github/actions/databricks-deploy
+        with:
+          target: staging
+          smoke-test: ${{ vars.SMOKE_TEST != 'false' }}

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "project": {
+    "name": "Meu App",
+    "slug": "vibe-app",
+    "area": "geral"
+  },
+  "apps": {
+    "dev": "vibe-app-dev",
+    "staging": "vibe-app-stg",
+    "prod": "vibe-app"
+  },
+  "style": {
+    "theme": "databricks",
+    "primaryColor": "#FF3621"
+  },
+  "agent": {
+    "writable": [
+      "client/src/**",
+      "server/**",
+      "config/queries/**",
+      "shared/appkit-types/**",
+      "tests/**",
+      "README.md"
+    ],
+    "protected": [
+      ".github/**",
+      "CODEOWNERS",
+      "terraform/**",
+      "databricks.yml",
+      "app.yaml",
+      "vibe.project.json",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "skills/**",
+      "config/data-sources.json"
+    ]
+  }
+}

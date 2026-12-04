@@ -1,0 +1,7 @@
+# Databricks App — arquivo protegido (só muda por PR revisado pela TI).
+# O warehouse vem do recurso "sql-warehouse" declarado no databricks.yml (bundle)
+# ou no app de preview criado pela plataforma Vibe Studio.
+command: ['npm', 'run', 'start']
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse

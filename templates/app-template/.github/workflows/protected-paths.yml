@@ -1,0 +1,113 @@
+# C3b: controle compensatório para instalações sem revisão obrigatória
+# (VS_RELEASE_REQUIRED_REVIEWS=0). Falha se o PR para release/** alterar, criar, apagar ou
+# renomear qualquer caminho listado no CODEOWNERS da branch de destino (PRs para release/** e main).
+#
+# Segurança:
+#   - pull_request_target roda o workflow da branch de DESTINO (o PR não consegue editá-lo);
+#   - nenhum checkout do código do PR, nenhum secret, permissões só de leitura;
+#   - dados do PR (nomes de arquivo) nunca são interpolados em `run:`; vão por arquivo;
+#   - fail-closed: erro de API, paginação incompleta ou >= 3000 arquivos = falha.
+#
+# Modo: com a variável de repositório PROTECTED_PATHS_ENFORCE=true o check bloqueia
+# (obrigatório no ruleset de release/**). Sem ela, só avisa (a revisão de code owner vale).
+name: protected-paths
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main, 'release/**']
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: protected-paths-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  protected-paths:
+    name: protected-paths
+    # No repositório template não há releases; o check vale nos repositórios de projeto.
+    if: ${{ !github.event.repository.is_template }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      ENFORCE: ${{ vars.PROTECTED_PATHS_ENFORCE }}
+    steps:
+      - name: Ler CODEOWNERS da branch de destino
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/contents/CODEOWNERS?ref=$BASE_SHA" --jq .content | base64 -d > "$RUNNER_TEMP/CODEOWNERS"
+          grep -vE '^\s*(#|$)' "$RUNNER_TEMP/CODEOWNERS" | awk '{print $1}' > "$RUNNER_TEMP/padroes.txt"
+          [[ -s "$RUNNER_TEMP/padroes.txt" ]] || { echo "::error::CODEOWNERS vazio ou ausente na branch de destino."; exit 1; }
+          echo "Caminhos protegidos:"; cat "$RUNNER_TEMP/padroes.txt"
+
+      - name: Listar arquivos do PR (paginação completa)
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | [.filename, (.previous_filename // "")] | @tsv' > "$RUNNER_TEMP/arquivos.tsv"
+          total=$(wc -l < "$RUNNER_TEMP/arquivos.tsv")
+          esperado=$(gh api "repos/$REPO/pulls/$PR" --jq .changed_files)
+          echo "Arquivos no PR: $total (GitHub informa $esperado)"
+          if (( total >= 3000 )); then
+            echo "::error::PR com 3000+ arquivos: a API não lista todos. Divida o PR."; exit 1
+          fi
+          if (( total != esperado )); then
+            echo "::error::Lista de arquivos incompleta ($total de $esperado)."; exit 1
+          fi
+
+      - name: Conferir caminhos protegidos
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/padroes.txt" "$RUNNER_TEMP/arquivos.tsv" <<'PY'
+          import fnmatch, os, sys
+
+          padroes = [p.strip() for p in open(sys.argv[1], encoding="utf-8") if p.strip()]
+
+          def protegido(caminho: str) -> bool:
+              for p in padroes:
+                  ancorado = p.startswith("/")
+                  p = p.lstrip("/")
+                  if p.endswith("/"):  # diretório: tudo abaixo dele
+                      if caminho.startswith(p) or (not ancorado and f"/{p}" in f"/{caminho}"):
+                          return True
+                  elif ancorado:
+                      if fnmatch.fnmatchcase(caminho, p) or caminho.startswith(p + "/"):
+                          return True
+                  elif any(fnmatch.fnmatchcase(parte, p) for parte in [caminho, caminho.rsplit("/", 1)[-1]]):
+                      return True
+              return False
+
+          achados = []
+          for linha in open(sys.argv[2], encoding="utf-8"):
+              for caminho in linha.rstrip("\n").split("\t"):
+                  if caminho and protegido(caminho):
+                      achados.append(caminho)
+
+          bloquear = os.environ.get("ENFORCE", "").lower() == "true"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as resumo:
+              resumo.write("### Caminhos protegidos\n\n")
+              if not achados:
+                  resumo.write("Nenhum arquivo de governança alterado.\n")
+              else:
+                  resumo.write("Este PR altera arquivos de governança (CODEOWNERS):\n\n")
+                  for c in sorted(set(achados)):
+                      resumo.write(f"- `{c}`\n")
+          if not achados:
+              print("OK: nenhum caminho protegido alterado.")
+              sys.exit(0)
+          for c in sorted(set(achados)):
+              nivel = "error" if bloquear else "warning"
+              print(f"::{nivel}::Caminho protegido alterado: {c}")
+          if bloquear:
+              print("Bloqueado: nesta instalação não há revisão obrigatória; mudanças de governança "
+                    "são feitas pela TI fora do fluxo do Vibe Studio.")
+              sys.exit(1)
+          print("Aviso: requer revisão de code owner (ruleset).")
+          PY

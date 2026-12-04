@@ -1,0 +1,12 @@
+output "ambientes" {
+  description = "Resumo por ambiente (sem segredos)."
+  value = {
+    staging = module.staging.resumo
+    prod    = module.prod.resumo
+  }
+}
+
+output "conceder_warehouse" {
+  description = "Comandos (não destrutivos) para dar CAN_USE no warehouse aos SPs de deploy."
+  value       = [module.staging.comando_warehouse, module.prod.comando_warehouse]
+}

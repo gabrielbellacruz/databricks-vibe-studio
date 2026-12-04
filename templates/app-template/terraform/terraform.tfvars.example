@@ -1,0 +1,24 @@
+# Copie para terraform.tfvars (ignorado pelo git) e preencha. Nada aqui é segredo.
+databricks_account_id = "00000000-0000-0000-0000-000000000000"
+account_profile       = "minha-conta"          # perfil de conta no ~/.databrickscfg
+
+app_slug          = "painel-vendas"
+github_owner      = "minha-org"
+github_repository = "painel-vendas"
+
+# gh api repos/minha-org/painel-vendas --jq '{owner_id: .owner.id, repo_id: .id}'
+github_oidc_ids = { owner_id = 123456, repo_id = 987654321 }
+
+staging = {
+  workspace_host = "https://dbc-xxxxxxxx-xxxx.cloud.databricks.com"
+  workspace_id   = 1111111111111111
+  warehouse_id   = "abcdef1234567890"
+  profile        = "workspace-staging"
+}
+
+prod = {
+  workspace_host = "https://dbc-yyyyyyyy-yyyy.cloud.databricks.com"
+  workspace_id   = 2222222222222222
+  warehouse_id   = "0987654321fedcba"
+  profile        = "workspace-prod"
+}

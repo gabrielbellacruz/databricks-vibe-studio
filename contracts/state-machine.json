@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "description": "Máquina de estados da jornada de um projeto do Vibe Studio. Fonte da verdade para backend (aplica transições) e frontend (textos do stepper via GET /api/projects/{id}/journey).",
+  "stages": [
+    { "number": 1, "id": "start",           "label": "Começar",              "description": "Criamos o espaço do seu app e o repositório com o modelo padrão da empresa." },
+    { "number": 2, "id": "build",           "label": "Construir",            "description": "Converse com o assistente, escolha os dados e veja o app funcionando." },
+    { "number": 3, "id": "tech_review",     "label": "Revisão técnica",      "description": "A equipe de tecnologia revisa a sua versão antes de ir para teste." },
+    { "number": 4, "id": "business_review", "label": "Validação do negócio", "description": "Sua versão roda no ambiente de teste para o negócio validar e aprovar." },
+    { "number": 5, "id": "live",            "label": "No ar",                "description": "Versão aprovada publicada no ambiente oficial para todos usarem." }
+  ],
+  "roles": ["maker", "tech_reviewer", "business_approver", "admin"],
+  "actions": {
+    "retry_setup":     { "label": "Tentar novamente",        "roles": ["maker", "admin"] },
+    "send_message":    { "label": "Conversar com o assistente", "roles": ["maker", "tech_reviewer", "admin"] },
+    "select_data":     { "label": "Escolher dados",          "roles": ["maker", "tech_reviewer", "admin"] },
+    "restore_version": { "label": "Voltar para uma versão",  "roles": ["maker", "tech_reviewer", "admin"] },
+    "refresh_preview": { "label": "Atualizar prévia",        "roles": ["maker", "tech_reviewer", "admin"] },
+    "publish":         { "label": "Enviar para revisão",     "roles": ["maker", "admin"] },
+    "approve":         { "label": "Aprovar e publicar",      "roles": ["business_approver", "admin"] },
+    "reject":          { "label": "Pedir ajustes",           "roles": ["business_approver", "admin"] },
+    "retry_promotion": { "label": "Tentar publicar de novo", "roles": ["business_approver", "admin"] },
+    "retry_staging":   { "label": "Tentar instalar no teste de novo", "roles": ["maker", "admin"] },
+    "sync":            { "label": "Atualizar status",        "roles": ["maker", "tech_reviewer", "business_approver", "admin"] }
+  },
+  "states": {
+    "creating_repo": {
+      "stage": 1, "stageStatus": "current", "waitingOn": "system",
+      "title": "Preparando seu projeto",
+      "whatNow": "Estamos criando o repositório do seu app com o modelo padrão. Isso leva cerca de um minuto.",
+      "nextSteps": ["Assim que terminar, você poderá descrever o app para o assistente."],
+      "actions": ["sync"]
+    },
+    "setup_failed": {
+      "stage": 1, "stageStatus": "error", "waitingOn": "user",
+      "title": "Não conseguimos preparar o projeto",
+      "whatNow": "Algo deu errado ao criar o repositório. Tente novamente; se persistir, fale com a equipe de tecnologia.",
+      "nextSteps": ["Tentar novamente", "Depois, descrever o app para o assistente."],
+      "actions": ["retry_setup", "sync"]
+    },
+    "building": {
+      "stage": 2, "stageStatus": "current", "waitingOn": "user",
+      "title": "Construa o seu app",
+      "whatNow": "Descreva no chat o que o app deve fazer, escolha os dados e acompanhe a prévia. Quando estiver bom, envie para revisão.",
+      "nextSteps": ["Enviar para revisão técnica", "A tecnologia revisa", "O negócio valida no ambiente de teste", "Publicação oficial"],
+      "actions": ["send_message", "select_data", "restore_version", "refresh_preview", "publish", "sync"]
+    },
+    "publishing": {
+      "stage": 2, "stageStatus": "current", "waitingOn": "system",
+      "title": "Enviando para revisão",
+      "whatNow": "Estamos salvando sua versão no repositório e abrindo o pedido de revisão para a tecnologia.",
+      "nextSteps": ["A tecnologia revisa a sua versão."],
+      "actions": ["sync"]
+    },
+    "changes_requested": {
+      "stage": 2, "stageStatus": "current", "waitingOn": "user",
+      "title": "A tecnologia pediu ajustes",
+      "whatNow": "Veja no chat os comentários da revisão, peça os ajustes ao assistente e envie novamente.",
+      "nextSteps": ["Enviar ajustes para revisão", "Validação do negócio no ambiente de teste"],
+      "actions": ["send_message", "select_data", "restore_version", "refresh_preview", "publish", "sync"]
+    },
+    "in_tech_review": {
+      "stage": 3, "stageStatus": "current", "waitingOn": "tech_reviewer",
+      "title": "Em revisão pela tecnologia",
+      "whatNow": "Sua versão está com a equipe de tecnologia. Você será avisado quando a revisão terminar. Se quiser, continue ajustando e envie de novo.",
+      "nextSteps": ["Após aprovação técnica, a versão vai para o ambiente de teste", "O negócio valida e aprova"],
+      "actions": ["send_message", "refresh_preview", "publish", "sync"]
+    },
+    "deploying_staging": {
+      "stage": 4, "stageStatus": "current", "waitingOn": "system",
+      "title": "Colocando no ambiente de teste",
+      "whatNow": "A revisão técnica foi aprovada. Estamos instalando a versão no ambiente de teste.",
+      "nextSteps": ["O negócio valida o app no ambiente de teste."],
+      "actions": ["sync"]
+    },
+    "staging_failed": {
+      "stage": 4, "stageStatus": "error", "waitingOn": "user",
+      "title": "Falha ao instalar no ambiente de teste",
+      "whatNow": "A instalação no ambiente de teste falhou. Veja o motivo abaixo. Se for um problema no app, peça a correção ao assistente e envie novamente; se depender da equipe de tecnologia, aguarde e use Tentar instalar no teste de novo.",
+      "nextSteps": ["Enviar correção para revisão ou tentar instalar no teste de novo", "Validação do negócio no ambiente de teste"],
+      "actions": ["send_message", "refresh_preview", "publish", "retry_staging", "sync"]
+    },
+    "in_business_review": {
+      "stage": 4, "stageStatus": "current", "waitingOn": "business_approver",
+      "title": "Aguardando validação do negócio",
+      "whatNow": "Abra o app no ambiente de teste e confira se está tudo certo. Quem aprova pelo negócio pode aprovar ou pedir ajustes.",
+      "nextSteps": ["Aprovado: publicação oficial", "Ajustes: volta para a construção"],
+      "actions": ["approve", "reject", "sync"]
+    },
+    "promoting": {
+      "stage": 4, "stageStatus": "current", "waitingOn": "system",
+      "title": "Aprovado! Preparando a publicação oficial",
+      "whatNow": "O negócio aprovou. Estamos levando a versão para o ambiente oficial.",
+      "nextSteps": ["O app fica disponível para todos."],
+      "actions": ["sync"]
+    },
+    "deploying_prod": {
+      "stage": 5, "stageStatus": "current", "waitingOn": "system",
+      "title": "Publicando no ambiente oficial",
+      "whatNow": "Estamos instalando a versão aprovada no ambiente oficial.",
+      "nextSteps": ["O app fica disponível para todos."],
+      "actions": ["sync"]
+    },
+    "prod_failed": {
+      "stage": 5, "stageStatus": "error", "waitingOn": "business_approver",
+      "title": "Falha na publicação oficial",
+      "whatNow": "A instalação no ambiente oficial falhou. A versão anterior continua no ar. Tente novamente ou acione a tecnologia.",
+      "nextSteps": ["Tentar publicar de novo"],
+      "actions": ["retry_promotion", "sync"]
+    },
+    "live": {
+      "stage": 5, "stageStatus": "done", "waitingOn": "none",
+      "title": "Seu app está no ar",
+      "whatNow": "A versão aprovada está disponível para todos. Para evoluir o app, é só conversar com o assistente.",
+      "nextSteps": ["Descrever uma melhoria inicia uma nova versão"],
+      "actions": ["send_message", "select_data", "sync"]
+    }
+  },
+  "initialState": "creating_repo",
+  "transitions": [
+    { "from": "creating_repo",      "event": "repo_ready",             "to": "building",           "by": "system" },
+    { "from": "creating_repo",      "event": "repo_failed",            "to": "setup_failed",       "by": "system" },
+    { "from": "setup_failed",       "event": "retry_setup",            "to": "creating_repo",      "by": "user" },
+
+    { "from": "building",           "event": "publish_requested",      "to": "publishing",         "by": "user" },
+    { "from": "changes_requested",  "event": "publish_requested",      "to": "publishing",         "by": "user" },
+    { "from": "in_tech_review",     "event": "publish_requested",      "to": "publishing",         "by": "user" },
+    { "from": "staging_failed",     "event": "publish_requested",      "to": "publishing",         "by": "user" },
+    { "from": "publishing",         "event": "publish_succeeded",      "to": "in_tech_review",     "by": "system" },
+    { "from": "publishing",         "event": "publish_failed",         "to": "@origin",            "by": "system", "originStates": ["building", "changes_requested", "in_tech_review", "staging_failed"] },
+
+    { "from": "in_tech_review",     "event": "review_changes_requested", "to": "changes_requested", "by": "github" },
+    { "from": "in_tech_review",     "event": "feature_pr_merged",      "to": "deploying_staging",  "by": "github" },
+    { "from": "changes_requested",  "event": "feature_pr_merged",      "to": "deploying_staging",  "by": "github" },
+    { "from": "in_tech_review",     "event": "feature_pr_closed",      "to": "building",           "by": "github" },
+    { "from": "changes_requested",  "event": "feature_pr_closed",      "to": "building",           "by": "github" },
+
+    { "from": "deploying_staging",  "event": "staging_deployed",       "to": "in_business_review", "by": "github" },
+    { "from": "deploying_staging",  "event": "staging_deploy_failed",  "to": "staging_failed",     "by": "github" },
+    { "from": "staging_failed",     "event": "staging_deployed",       "to": "in_business_review", "by": "github" },
+    { "from": "staging_failed",     "event": "retry_staging",          "to": "deploying_staging",  "by": "user", "effects": ["rerun_staging_workflow"] },
+
+    { "from": "in_business_review", "event": "business_approved",      "to": "promoting",          "by": "user" },
+    { "from": "in_business_review", "event": "business_rejected",      "to": "building",           "by": "user", "effects": ["abandon_release", "start_next_cycle"] },
+    { "from": "promoting",          "event": "release_pr_merged",      "to": "deploying_prod",     "by": "system" },
+    { "from": "promoting",          "event": "promotion_failed",       "to": "in_business_review", "by": "system" },
+    { "from": "deploying_prod",     "event": "prod_deployed",          "to": "live",               "by": "github", "effects": ["tag_release", "start_next_cycle"] },
+    { "from": "deploying_prod",     "event": "prod_deploy_failed",     "to": "prod_failed",        "by": "github" },
+    { "from": "prod_failed",        "event": "retry_promotion",        "to": "deploying_prod",     "by": "user", "effects": ["rerun_prod_workflow"] },
+
+    { "from": "live",               "event": "change_started",         "to": "building",           "by": "user" }
+  ],
+  "specialTargets": {
+    "@origin": "Volta ao estado em que o projeto estava quando o evento de entrada foi aplicado (backend guarda Project.state_before_publish). Deve ser um de originStates."
+  },
+  "effects": {
+    "abandon_release":     "Release.state=abandoned; PR de promoção não é criado; branch release/vN é mantida para auditoria.",
+    "start_next_cycle":    "Project.current_release_number += 1; próxima publicação usa feature/v{N+1} e release/v{N+1} (a partir de main).",
+    "tag_release":         "Confirma a tag vN criada pelo workflow deploy-prod em main e marca Release.state=live.",
+    "rerun_prod_workflow": "Re-executa o workflow deploy-prod do último commit de main.",
+    "rerun_staging_workflow": "Re-executa o último run com falha de deploy-staging do head de release/vN (mesmo sha). O Syncer também dispara isso automaticamente uma vez quando a falha teve o marcador VS_ERR_DEPLOY_CREDENTIAL e os Environments passam a ter VS_DEPLOY_CREDENTIALS=ready."
+  },
+  "branching": {
+    "feature": "feature/v{N}",
+    "release": "release/v{N}",
+    "production": "main",
+    "tag": "v{N}"
+  }
+}

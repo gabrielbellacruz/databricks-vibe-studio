@@ -1,0 +1,119 @@
+# C3c: só promove para main (produção) o que passou por staging.
+# Falha se o PR para main não vier de release/vN do próprio repositório OU se o commit (head.sha)
+# não tiver um run de deploy-staging.yml (push em release/vN) com o job deploy-staging concluído
+# com sucesso. Conferência extra: deployment "staging" criado pelo GitHub Actions (app 15368).
+# Statuses de deployment não são usados como prova (podem ser criados por qualquer token).
+#
+# Segurança: pull_request_target roda o workflow de main (o PR não o altera); sem checkout,
+# sem secrets, só leitura; dados do PR entram por variáveis de ambiente, nunca em `run:`;
+# fail-closed em qualquer erro de API.
+name: promotion-source
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  deployments: read
+  actions: read
+
+concurrency:
+  group: promotion-source-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  promotion-source:
+    name: promotion-source
+    # No repositório template não há releases; o check vale nos repositórios de projeto.
+    if: ${{ !github.event.repository.is_template }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+    steps:
+      - name: Origem é release/vN deste repositório
+        run: |
+          set -euo pipefail
+          if [[ "$HEAD_REPO" != "$BASE_REPO" ]]; then
+            echo "::error::A promoção para produção só aceita branches deste repositório (não forks)."; exit 1
+          fi
+          if [[ ! "$HEAD_REF" =~ ^release/v[0-9]+$ ]]; then
+            echo "::error::Só branches release/vN podem ir para main (origem recebida não é uma release)."; exit 1
+          fi
+          echo "Origem ok: ${HEAD_REF}"
+
+      - name: Commit validado em staging pelo pipeline oficial
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, re, subprocess, sys
+
+          repo, sha, head_ref = os.environ["REPO"], os.environ["HEAD_SHA"], os.environ["HEAD_REF"]
+          ACTIONS_APP_ID = 15368
+
+          def api(caminho):
+              r = subprocess.run(["gh", "api", "--paginate", "--slurp", caminho], capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(f"::error::Falha na API do GitHub ({caminho}): {r.stderr.strip()[:300]}")
+                  sys.exit(1)
+              paginas = json.loads(r.stdout)
+              itens = []
+              for p in paginas:
+                  itens.extend(p if isinstance(p, list) else [p])
+              return itens
+
+          # Fonte da verdade: o workflow run do deploy-staging (statuses de deployment podem ser
+          # forjados por qualquer token com acesso ao repo).
+          runs = []
+          for pagina in api(f"repos/{repo}/actions/workflows/deploy-staging.yml/runs?head_sha={sha}&event=push&per_page=100"):
+              runs.extend(pagina.get("workflow_runs", []))
+          print(f"Runs de deploy-staging para {sha[:7]}: {len(runs)}")
+
+          def falhar(msg):
+              print(f"::error::{msg}")
+              sys.exit(1)
+
+          # Só runs de push na própria branch do PR (workflow_dispatch e outras branches não contam).
+          candidatos = [
+              r for r in runs
+              if r.get("path") == ".github/workflows/deploy-staging.yml"
+              and r.get("event") == "push"
+              and r.get("head_sha") == sha
+              and r.get("head_branch") == head_ref
+          ]
+          if not candidatos:
+              falhar("Este commit não foi implantado em staging pelo pipeline oficial "
+                     "(deploy-staging.yml em push na release). Publique pelo fluxo feature → release primeiro.")
+
+          # Vale o run MAIS RECENTE: um deploy posterior com falha invalida um sucesso anterior.
+          validado = max(candidatos, key=lambda r: r.get("created_at") or "")
+          if validado.get("conclusion") != "success":
+              falhar(f"O deploy mais recente em staging deste commit não teve sucesso "
+                     f"(run {validado.get('id')}: {validado.get('status')}/{validado.get('conclusion')}).")
+
+          # O run também termina em "success" quando o job é pulado (ex.: criação da branch).
+          jobs = []
+          for pagina in api(f"repos/{repo}/actions/runs/{validado['id']}/jobs?per_page=100"):
+              jobs.extend(pagina.get("jobs", []))
+          if not any(j.get("name") == "deploy-staging" and j.get("conclusion") == "success" for j in jobs):
+              falhar(f"No run {validado['id']} o job deploy-staging não executou com sucesso.")
+
+          # Conferência extra: deployment do Environment staging criado pelo GitHub Actions (app 15368).
+          deployments = api(f"repos/{repo}/deployments?environment=staging&sha={sha}&per_page=100")
+          if not any((d.get("performed_via_github_app") or {}).get("id") == ACTIONS_APP_ID for d in deployments):
+              print("::error::Não há deployment de staging do GitHub Actions para este commit.")
+              sys.exit(1)
+
+          print(f"OK: implantado em staging pelo run {validado['id']} ({validado['head_branch']}).")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(f"### Promoção permitida\n\nCommit `{sha[:7]}` validado em staging: {validado['html_url']}\n")
+          sys.exit(0)
+          PY

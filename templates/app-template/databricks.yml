@@ -1,0 +1,73 @@
+# Databricks Asset Bundle do app — arquivo protegido (só muda por PR revisado pela TI).
+#
+# Ambientes (targets):
+#   dev     -> preview individual / desenvolvimento local  (<slug>-dev)
+#   staging -> validação do negócio, implantado no merge em release/**  (<slug>-stg)
+#   prod    -> ambiente oficial, implantado no merge em main  (<slug>)
+#
+# O host do workspace NÃO fica neste arquivo: vem de DATABRICKS_HOST (variável do
+# GitHub Environment no CI) ou do perfil local (`databricks bundle deploy -t dev -p <perfil>`).
+# Assim o mesmo repositório funciona em qualquer workspace sem segredos versionados.
+bundle:
+  name: vibe-app
+  databricks_cli_version: '>= 0.250.0'
+
+variables:
+  app_slug:
+    description: Identificador do app (minúsculas, números e hífen; até 20 caracteres)
+    default: vibe-app
+  warehouse_id:
+    description: ID do SQL Warehouse usado pelas consultas do app
+    default: ''
+  app_users_group:
+    description: Grupo do workspace que pode abrir o app (os dados continuam protegidos pelo Unity Catalog via OBO)
+    default: users
+
+sync:
+  exclude:
+    - terraform/**
+    - .github/**
+    - tests/**
+    - skills/**
+
+resources:
+  apps:
+    app:
+      name: ${var.app_slug}-${bundle.target}
+      description: App criado com o Databricks Vibe Studio
+      source_code_path: ./
+      lifecycle:
+        started: true
+      # Consultas rodam com a permissão de quem abre o app (on-behalf-of-user).
+      user_api_scopes:
+        - sql
+      resources:
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+      permissions:
+        - group_name: ${var.app_users_group}
+          level: CAN_USE
+
+targets:
+  # root_path padrão (~/.bundle/...) = pasta de quem implanta. No CI é o service
+  # principal de deploy de cada ambiente, então ninguém mais altera o código implantado.
+  dev:
+    default: true
+
+  staging:
+    resources:
+      apps:
+        app:
+          name: ${var.app_slug}-stg
+
+  prod:
+    mode: production
+    workspace:
+      # Pasta privada do service principal de deploy de prod (uma única cópia implantada).
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    resources:
+      apps:
+        app:
+          name: ${var.app_slug}

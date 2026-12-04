@@ -1,0 +1,105 @@
+# Implanta no ambiente OFICIAL (prod) a cada merge em main (após a aprovação do negócio).
+# O GitHub Environment "prod" só aceita deploys de main e a federation policy do service
+# principal de prod só confia em repo:<owner>/<repo>:environment:prod.
+# Só implanta commits que vieram de um PR release/vN → main; ao final marca a tag vN.
+name: deploy-prod
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  origem:
+    name: origem
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.pr.outputs.release }}
+    steps:
+      - name: Identificar a release mergeada
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          origem=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.base.ref=="main" and .merged_at != null)][0].head.ref // ""')
+          if [[ "$origem" =~ ^release/(v[0-9]+)$ ]]; then
+            echo "release=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "Commit veio do PR $origem → main."
+          else
+            echo "Commit não veio de um PR release/vN → main (origem: '${origem:-nenhuma}'); produção não será implantada."
+          fi
+
+  deploy:
+    name: deploy-prod
+    needs: origem
+    # Só implanta merges de release/vN (ou execução manual). Commits de configuração em main
+    # (ex.: personalização inicial do repositório) não vão para produção.
+    if: needs.origem.outputs.release != '' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: prod
+      url: ${{ steps.deploy.outputs.app-url }}
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      DATABRICKS_TOKEN_AUDIENCE: ${{ vars.DATABRICKS_TOKEN_AUDIENCE }}
+      BUNDLE_VAR_warehouse_id: ${{ vars.DATABRICKS_WAREHOUSE_ID }}
+      VS_APP_NAME: ${{ vars.VS_APP_NAME }}
+    outputs:
+      app-url: ${{ steps.deploy.outputs.app-url }}
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Implantar em produção
+        id: deploy
+        uses: ./.github/actions/databricks-deploy
+        with:
+          target: prod
+          smoke-test: ${{ vars.SMOKE_TEST != 'false' }}
+
+  tag:
+    name: marcar-versao
+    needs: [origem, deploy]
+    if: needs.origem.outputs.release != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Criar tag vN da release publicada
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ needs.origem.outputs.release }}
+        run: |
+          set -euo pipefail
+          tag="$TAG"
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag $tag já existe."
+          else
+            gh api "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+            echo "Tag $tag criada em ${SHA::7}."
+          fi
+          echo "### Versão **$tag** no ar" >> "$GITHUB_STEP_SUMMARY"

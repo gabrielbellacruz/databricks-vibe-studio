@@ -1,0 +1,16 @@
+# Donos dos arquivos de governança (equipe de tecnologia).
+# Mudanças nestes caminhos exigem aprovação de um code owner nos PRs para release/** e main.
+# O Vibe Studio substitui o placeholder @OWNER/TECH-TEAM ao criar o projeto pelo time de TI
+# (Area.techReviewTeam > VS_TECH_REVIEW_TEAM > @<dono GitHub>). Use usuário ou time com escrita no repo.
+
+/.github/           @OWNER/TECH-TEAM
+/CODEOWNERS         @OWNER/TECH-TEAM
+/terraform/         @OWNER/TECH-TEAM
+/databricks.yml     @OWNER/TECH-TEAM
+/app.yaml           @OWNER/TECH-TEAM
+/vibe.project.json  @OWNER/TECH-TEAM
+
+# Instruções do assistente: alterá-las muda o comportamento de todos os próximos turnos.
+/AGENTS.md          @OWNER/TECH-TEAM
+/CLAUDE.md          @OWNER/TECH-TEAM
+/skills/            @OWNER/TECH-TEAM

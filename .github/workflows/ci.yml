@@ -1,0 +1,143 @@
+# CI do monorepo da plataforma: parte de um CLONE LIMPO (sem node_modules, .venv nem build/) e roda o
+# mesmo que um instalador rodaria. Pega problemas como .gitignore escondendo código-fonte.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  segredos:
+    name: segredos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      # sha256 oficial de gitleaks_8.30.1_linux_x64.tar.gz (gitleaks_8.30.1_checksums.txt da release)
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # histórico completo: um segredo removido depois continua vazado
+
+      - name: Instalar gitleaks (binário oficial, checksum fixado)
+        run: |
+          set -euo pipefail
+          arq="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$arq" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$arq"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$arq" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$arq" -C "$RUNNER_TEMP" gitleaks
+
+      - name: Procurar segredos (todo o histórico)
+        run: |
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --exit-code 1 --report-format sarif --report-path "$RUNNER_TEMP/gitleaks.sarif"
+
+  plataforma:
+    name: plataforma
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Conferir que o clone não perdeu código-fonte
+        run: |
+          set -euo pipefail
+          # Arquivos versionados que o .gitignore atual ignoraria = padrão largo demais.
+          ignorados=$(git ls-files -ci --exclude-standard)
+          if [[ -n "$ignorados" ]]; then
+            echo "::error::Arquivos versionados casam com o .gitignore (padrão largo demais):"; echo "$ignorados"; exit 1
+          fi
+
+      # Só na distribuição pública (o monorepo interno usa os proxies nos lockfiles). O marcador
+      # .distribuicao-publica é criado pela exportação para o repo público e vale também para forks.
+      - name: Conferir que nenhum arquivo aponta para registros internos de pacotes
+        if: hashFiles('.distribuicao-publica') != ''
+        run: |
+          set -euo pipefail
+          internos=$(git grep -lIE 'pypi-proxy|npm-proxy' -- . ':!.github/workflows/ci.yml' || true)
+          if [[ -n "$internos" ]]; then
+            echo "::error::Referências a proxies internos de pacotes (use os registros públicos):"; echo "$internos"; exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Instalar dependências
+        run: make install
+
+      - name: Testes (contratos, backend, frontend)
+        run: make test
+
+      - name: Montar o artefato do Databricks App
+        run: scripts/build-app.sh
+
+      - name: Scripts de instalação (sintaxe)
+        run: |
+          bash -n scripts/install.sh scripts/build-app.sh infra/scripts/publicar-credencial.sh
+
+  template:
+    name: template
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: templates/app-template
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: templates/app-template/package-lock.json
+      - uses: databricks/setup-cli@e1dad86b08f6ea07707aea128ec4bfa76af8db55 # v1.28.0
+        with:
+          version: 1.28.0
+      - name: Lint, tipos, build e testes do template
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run typecheck
+          npm run build
+          npm run test
+          npm run validate:bundle
+
+  terraform:
+    name: terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        dir: [infra/terraform, templates/app-template/terraform]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
