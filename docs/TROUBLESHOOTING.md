@@ -122,6 +122,5 @@ Situação na versão 1.0 (dezembro de 2026).
 | Instalação em contêiner (AWS) | Dockerfile e documentação existem, mas a imagem **não foi construída nem testada** ([INSTALACAO-AWS.md](INSTALACAO-AWS.md)) |
 | Prévia dentro da página | Pode ser bloqueada pelo navegador. Sempre há "Abrir em nova aba" |
 | Tempo de publicação | Do envio para revisão até o ar: cerca de 20 minutos de automação (staging ~6 min, prod ~7 min), sem contar o tempo das pessoas |
-| Tela "Configurações da área" (editar e remover) | Testada na interface com dados simulados; a API por trás (editar e remover área) foi validada em ambiente real |
 | Webhooks do GitHub | Não usados. A plataforma consulta o GitHub a cada `VS_SYNC_INTERVAL_SECONDS` |
 | Provedores e nuvens | Só GitHub e Databricks na AWS |

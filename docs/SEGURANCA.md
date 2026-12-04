@@ -71,5 +71,5 @@ registro interno de pacotes. As lacunas de validação estão em
 
 ## Reportar uma vulnerabilidade
 
-Não abra issue pública. Use o recurso de *Security advisories* do GitHub (aba **Security → Report a
-vulnerability**) deste repositório.
+Veja [SECURITY.md](../SECURITY.md): use o reporte privado do GitHub (aba **Security → Report a
+vulnerability**), nunca uma issue pública.
