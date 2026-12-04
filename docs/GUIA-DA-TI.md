@@ -36,8 +36,8 @@ Pela API (automação), veja o [apêndice](#apêndice-gerenciar-pessoas-pela-api
   descrição, catálogo e schema padrão, workspaces e warehouses de teste e oficial e o time de revisão
   técnica. O identificador não muda. Mudanças de host ou warehouse são aplicadas automaticamente aos
   projetos ativos da área em cerca de 30 s.
-- **Remover:** na mesma tela, em **"Zona de perigo"** (só quem está em `VS_PLATFORM_ADMINS`). A área precisa
-  estar sem projetos ativos: arquive-os antes.
+- **Remover:** na mesma tela, em **"Zona de perigo" → "Excluir área"** (só quem está em `VS_PLATFORM_ADMINS`),
+  confirmando com o identificador da área. A área precisa estar sem projetos ativos: arquive-os antes.
 
 ## Liberar a publicação de um projeto novo
 

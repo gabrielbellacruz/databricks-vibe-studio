@@ -21,6 +21,34 @@ REVIEWER = "ti@empresa.com"
 APPROVER = "negocio@empresa.com"
 OUTSIDER = "fora@empresa.com"
 
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "testserver", None}
+
+
+def _hermetic_network() -> None:
+    """Testes herméticos (CI público): DNS e conexões para fora de loopback falham com mensagem clara.
+
+    Quem precisa simular rede (ex.: sonda de host) faz monkeypatch de socket.getaddrinfo/httpx.get no próprio teste.
+    """
+    import socket
+
+    real_gai, real_connect = socket.getaddrinfo, socket.socket.connect
+
+    def getaddrinfo(host, *a, **k):
+        if host not in _LOCAL_HOSTS:
+            raise RuntimeError(f"teste tentou resolver DNS real ({host}); faça mock da rede")
+        return real_gai(host, *a, **k)
+
+    def connect(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6) and address[0] not in _LOCAL_HOSTS:
+            raise RuntimeError(f"teste tentou abrir conexão real ({address!r}); faça mock da rede")
+        return real_connect(self, address)
+
+    socket.getaddrinfo = getaddrinfo
+    socket.socket.connect = connect
+
+
+_hermetic_network()
+
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 SPEC = yaml.safe_load((CONTRACTS / "openapi.yaml").read_text())
 
