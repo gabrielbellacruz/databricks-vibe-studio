@@ -1184,7 +1184,7 @@ components:
         id: { type: string }
         at: { type: string, format: date-time }
         actor: { type: string, description: 'e-mail, system ou github' }
-        kind: { type: string, examples: [project_created, version_created, published, review_changes_requested, staging_deployed, approved, rejected, prod_deployed, governance_alert, deploy_credential_removed, deploy_credentials_pending, deploy_credentials_ready, protection_updated] }
+        kind: { type: string, examples: [project_created, version_created, published, review_changes_requested, staging_deployed, approved, rejected, prod_deployed, governance_alert, deploy_credential_removed, deploy_credentials_pending, deploy_credentials_ready, protection_updated, theme_updated, platform_fix] }
         title: { type: string, description: Frase em linguagem de negócio }
         details: { type: object, additionalProperties: true }
 

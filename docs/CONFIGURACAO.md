@@ -78,11 +78,11 @@ Conteúdo do template:
 | `AGENTS.md`, `CLAUDE.md`, `skills/**` | Instruções e skills do assistente | **TI (protegido)** |
 | `.github/` (CI `ci`, `deploy-staging`, `deploy-prod`, `protected-paths`, `promotion-source`), `CODEOWNERS`, `databricks.yml`, `app.yaml`, `terraform/` | Governança e implantação | **TI (protegido)** |
 
-> **Não rode o `terraform/` do template em repositórios criados pela plataforma.** Na v1, ele cria um service
-> principal de deploy por repositório, o que diverge do modelo da plataforma (pool de SPs compartilhados, com
-> liberação por `publicar-credencial.sh`). Aplicá-lo cria SPs e federation policies duplicados e pode trocar as
-> variáveis dos Environments. Ele está em revisão. Até lá, use só o pool de `infra/terraform` e o script de
-> liberação.
+> **O `terraform/` do template é só para apps usados sem a plataforma** (repositório criado direto do template).
+> Nos projetos criados pelo Vibe Studio, os SPs de deploy vêm do pool da instalação (`infra/terraform`) e a
+> liberação é feita por `publicar-credencial.sh`. Rodá-lo num repositório da plataforma duplicaria federation
+> policies e apontaria para um SP fora do pool. Ele não altera o GitHub: só gera os valores para os
+> Environments (`terraform output variaveis_environment`).
 
 Personalizar o padrão da empresa (estilo, skills, consultas de exemplo) é mudar o template. Os apps já
 criados não mudam sozinhos: as atualizações chegam a eles por PR da TI.

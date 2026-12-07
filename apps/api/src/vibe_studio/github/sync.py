@@ -43,6 +43,26 @@ def sync_project(session: Session, project: Project, actor: str = "github") -> N
         ensure_protections(session, project)
     except GitHubError as e:
         log.warning("sync de %s falhou: %s %s", project.id, e.status, e.message[:120])
+    _theme_fix(session, project)
+
+
+_theme_checked: dict[str, float] = {}
+
+
+def _theme_fix(session: Session, project: Project) -> None:
+    """Correções da plataforma (services/platform_fixes.py) para projetos antigos: nova versão no rascunho."""
+    import time
+
+    from vibe_studio.services import platform_fixes
+
+    now = time.monotonic()
+    if now - _theme_checked.get(project.id, float("-inf")) < SWITCH_CHECK_SECONDS:
+        return
+    _theme_checked[project.id] = now
+    try:
+        platform_fixes.apply(session, project)
+    except Exception as e:  # noqa: BLE001 - nunca derruba o sync do GitHub
+        log.warning("platform_fixes de %s falhou: %s", project.id, str(e)[:120])
 
 
 GOVERNANCE_TITLE = "Alteração em produção sem aprovação do negócio"

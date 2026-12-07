@@ -1,0 +1,4 @@
+
+cat base.css
+
+printf '\n.dark { --background: #101828; }\n'

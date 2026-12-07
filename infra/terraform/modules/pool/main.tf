@@ -2,6 +2,9 @@ resource "databricks_service_principal" "deploy" {
   count        = var.pool_size
   provider     = databricks.account
   display_name = "vibe-${var.installation_id}-deploy-${var.ambiente}-${count.index + 1}"
+  # destroy/remoção APAGA o SP na conta (e as federation policies dele). O padrão do provider de conta é só
+  # DESATIVAR (disable_as_user_deletion = true), o que deixa identidades órfãs na conta.
+  disable_as_user_deletion = false
 }
 
 resource "databricks_mws_permission_assignment" "deploy" {
