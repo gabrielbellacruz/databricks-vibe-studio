@@ -119,3 +119,11 @@ e passe pela revisão técnica.
 
 Configure um backend remoto (S3 + DynamoDB, ou Terraform Cloud) para uso em equipe. O state não
 contém segredos (não há `databricks_service_principal_secret`), mas não o versione.
+
+## Remoção
+
+`terraform destroy` **apaga** o SP de deploy na conta (e as federation policies dele), porque o recurso usa
+`disable_as_user_deletion = false`. Sem isso, o provider no nível de conta só **desativa** o SP e deixa a identidade
+na conta. O `destroy` usa o valor do state: em state criado antes desta mudança, rode `terraform apply` antes.
+Um SP passado em `existing_service_principal` não é apagado (não foi criado por este módulo).
+Conferência: `databricks account service-principals list --filter 'applicationId eq "<id>"'` → `[]`.

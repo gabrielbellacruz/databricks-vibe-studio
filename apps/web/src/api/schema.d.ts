@@ -1047,6 +1047,8 @@ export interface components {
              * @example deploy_credentials_pending
              * @example deploy_credentials_ready
              * @example protection_updated
+             * @example theme_updated
+             * @example platform_fix
              */
             kind: string;
             /** @description Frase em linguagem de negócio */

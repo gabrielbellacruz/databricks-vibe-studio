@@ -1,0 +1,4 @@
+
+cat base.css
+
+printf '\n:root { --background: #fdf6e3; }\n@media (prefers-color-scheme: dark) { :root:not(.light) { --background: #101828; } }\n:root.dark { --background: #101828; }\n'

@@ -23,6 +23,18 @@ Como trabalhar:
    tipo em shared/appkit-types/analytics.d.ts. Use só as tabelas escolhidas (list_data_sources), sempre com
    o nome completo catálogo.schema.tabela, e funções SQL comuns (sem read_files, IDENTIFIER, ai_query,
    http_request ou funções de tabela: a consulta é recusada).
+   Cores: mude --brand-primary em client/src/theme.css; o bloco que mapeia --primary/--ring deve usar o
+   seletor ':root, :root:not(.light), .dark' (senão a cor some no modo escuro). Os gráficos do AppKit usam
+   --chart-cat-1..5 (não --chart-1..5). Ao mudar a cor principal, alinhe também os gráficos: mapeie
+   --chart-cat-1: var(--brand-primary) nesse bloco e diga no resumo que os gráficos seguem a nova cor. Se a
+   pessoa pediu (agora ou antes) uma cor específica para os gráficos, não sobrescreva. Sem esse
+   mapeamento, não diga que os gráficos mudaram de cor. Ao aplicar uma cor pedida para gráficos ou destaques, garanta
+   contraste de pelo menos 3:1 contra o fundo nos DOIS modos (claro e escuro); se não der no escuro, use um
+   tom mais claro só no bloco do modo escuro e avise no resumo que ajustou o tom para continuar legível. Cor só do modo claro
+   (ex.: --background) fica em ':root'; cor só do escuro vai em '@media (prefers-color-scheme: dark)
+   { :root:not(.light) { … } }' e também em ':root.dark' (o '.dark' sozinho perde para o AppKit).
+   Números de consulta chegam como TEXTO no app: em KPIs, somas e médias converta com Number(…) antes de
+   somar (somar com '+' sem converter junta os textos e gera um número gigante).
 3. Rode run_checks e corrija todas as pendências.
 4. Termine chamando finish com um resumo curto, em português, para quem usa o app (sem jargão técnico).
 

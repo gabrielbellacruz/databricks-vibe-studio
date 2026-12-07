@@ -264,9 +264,41 @@ A partir daqui, o fluxo é o do [Guia do usuário](GUIA-DO-USUARIO.md).
   ```
 - **Desinstalar:** pare e remova o app (`databricks apps delete <VS_APP_NAME> -p <perfil>`), o projeto
   Lakebase (veja o aviso abaixo), o secret scope
-  (`databricks secrets delete-scope vibe-studio -p <perfil>`) e, se quiser, o pool (`terraform destroy` em
-  `infra/terraform`). Os repositórios e apps dos projetos (`<slug>-dev`, `-stg` e o de prod) **não** são
+  (`databricks secrets delete-scope vibe-studio -p <perfil>`) e os **service principals na conta** (veja abaixo). Os repositórios e apps dos projetos (`<slug>-dev`, `-stg` e o de prod) **não** são
   removidos automaticamente.
+
+> **Service principals: apague também na conta.** Remover um SP de um workspace não o apaga da conta, e o
+> segredo OAuth dele continua ativo (`databricks service-principals delete`, sem `account`, só tira o SP do
+> workspace). Na desinstalação:
+>
+> - **SPs do pool de deploy:** antes de tudo, **guarde a lista** com `terraform output -json pool > pool-removido.json`
+>   (ela traz os `applicationId`). Depois, `terraform destroy` em `infra/terraform` **apaga-os na conta**, junto com as
+>   federation policies dos projetos. Instalação feita com uma versão anterior do `infra/terraform`: rode
+>   `terraform apply` uma vez **antes** do `destroy` (só atualiza o state; senão o `destroy` apenas desativa os SPs).
+>   Se um `destroy` antigo já rodou, os SPs ficaram **desativados** na conta: apague-os pelo `applicationId`, como
+>   abaixo.
+> - **SPs criados à mão** (por exemplo, um SP de deploy antigo ou de teste): apague **um a um, pelo
+>   `applicationId` que você já conhece** do registro da TI (ou de `terraform output pool`, se vieram do pool).
+>   O `delete` recebe o **ID numérico da conta** (campo `id`), não o `applicationId`: (1) ache o `id` desse
+>   `applicationId` exato, (2) apague por esse `id`, (3) repita o `list`, que deve voltar `[]`:
+>
+> ```bash
+> databricks account service-principals list -p <perfil-conta> \
+>   --filter 'applicationId eq "<applicationId conhecido>"' -o json | jq -r '.[] | "\(.id) \(.displayName)"'
+> databricks account service-principals delete <id-numérico> -p <perfil-conta>
+> ```
+>
+> **Nunca apague em lote pelo resultado de um filtro por nome** (ex.: `displayName co "vibe"`). Ele serve só
+> para *listar* e conferir, porque pode trazer o SP do app ativo da plataforma (`app-<código> <VS_APP_NAME>`),
+> SPs de outra instalação ou de outros sistemas da empresa com o mesmo trecho no nome. O SP do app da
+> plataforma é gerenciado pelo Databricks Apps e some junto com o app (observado na v1): não o apague à mão.
+> Os SPs do pool criados pelo Terraform se chamam `vibe-<VS_INSTALLATION_ID>-deploy-<ambiente>-<n>`. No fim,
+> confira na conta, **por `applicationId`**, cada SP removido (os do `pool-removido.json` e os manuais):
+> `databricks account service-principals list -p <perfil-conta> --filter 'applicationId eq "<applicationId>"'`
+> deve voltar `[]`. Se algum ainda aparecer (inclusive desativado), apague-o pelo passo manual acima.
+>
+> A remoção na conta pelo `terraform destroy` (`disable_as_user_deletion = false`) ainda **não foi validada com
+> um destroy real** na v1. Por isso a conferência por `applicationId` e o passo manual são obrigatórios.
 
 > **Lakebase: remoção em duas fases.** `databricks postgres delete-project projects/<VS_LAKEBASE_PROJECT> -p <perfil>`
 > faz um *soft delete*: o projeto fica recuperável por **7 dias** (`databricks postgres undelete-project`) e só

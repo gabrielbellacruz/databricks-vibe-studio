@@ -1031,3 +1031,118 @@ def test_syncer_alerts_when_governance_workflows_differ_from_template(api, proje
     sync(api, pid)
     assert wf_alerts()[0] == ("governance_alert", [ci])
     assert gsync.WORKFLOWS_TITLE.startswith("Regras de proteção desatualizadas")
+
+
+
+def test_platform_fixes_for_existing_projects(api, area, monkeypatch):
+    """Correções da plataforma: 1 versão platform com as pendentes; personalizado → só aviso; nunca repete."""
+    from vibe_studio.db import session as dbs
+    from vibe_studio.db.models import Project
+    from vibe_studio.github import sync as gsync
+    from vibe_studio.services import platform_fixes as pf
+    from vibe_studio.services import theme_fix
+    from vibe_studio.services.versions import create_version, load_files
+
+    monkeypatch.setattr(gsync, "SWITCH_CHECK_SECONDS", 0)
+    mk = api.as_(MAKER)
+    fmt = "client/src/lib/format.ts"
+
+    def new_project(name, files):
+        pid = mk.post("/api/projects", json={"areaId": area["id"], "name": name}).json()["project"]["id"]
+        wait()
+        with dbs.session_scope() as s:
+            p = s.get(Project, pid)
+            cur = load_files(s, p.draft_version_id)
+            cur.update({k: v.encode() for k, v in files.items()})
+            create_version(s, p, cur, source="agent", created_by=MAKER)
+        return pid
+
+    def draft(pid):
+        with dbs.session_scope() as s:
+            p = s.get(Project, pid)
+            return {k: v.decode() for k, v in load_files(s, p.draft_version_id).items()}, p.draft_version_id
+
+    def fix_acts(pid):
+        return sorted((a["details"]["fix"], a["details"]["applied"])
+                      for a in mk.get(f"/api/projects/{pid}/activity").json()["items"] if a["kind"] == pf.ACTIVITY_KIND)
+
+    def sys_msgs(pid):
+        return [m for m in mk.get(f"/api/projects/{pid}/messages").json()["items"] if m["role"] == "system"]
+
+    # 1) tema antigo (pré-#21, cor do agente) + format.ts antigo → UMA versão com as duas correções
+    green = theme_fix.OLD_THEME.replace("#ff3621", "#16a34a")
+    pid = new_project("Fix Antigo", {theme_fix.THEME_FILE: green, fmt: pf.FORMAT_V1})
+    _, before = draft(pid)
+    sync(api, pid)
+    files, after = draft(pid)
+    assert after != before
+    css = files[theme_fix.THEME_FILE]
+    assert "--chart-cat-1: var(--brand-primary)" in css and ":root:not(.light)" in css
+    assert "--brand-primary: #16a34a;" in css  # cor da marca preservada
+    assert files[fmt] == pf.FORMAT_V2
+    versions = mk.get(f"/api/projects/{pid}/versions").json()["items"]
+    assert versions[0]["source"] == "platform" and versions[1]["id"] == before  # uma versão só
+    assert fix_acts(pid) == [("format-numbers-v1", True), ("theme-chart-cat-v1", True)]
+    msgs = sys_msgs(pid)
+    assert len(msgs) == 1 and msgs[0]["versionId"] == versions[0]["id"]  # 'ver mudanças' da versão
+    assert "Os gráficos passam a usar a cor principal" in msgs[0]["content"]
+    assert "somam os números corretamente" in msgs[0]["content"]
+    diff = mk.get(f"/api/projects/{pid}/versions/{versions[0]['id']}/diff").json()
+    assert {f["path"] for f in diff["files"]} == {theme_fix.THEME_FILE, fmt}
+    sync(api, pid)  # nunca repete
+    assert draft(pid)[1] == after and len(sys_msgs(pid)) == 1
+    # a correção do modo escuro foi substituída (não aplica depois)
+    with dbs.session_scope() as s:
+        assert "theme-dark-mode-v1" in pf.done_ids(s, pid)
+
+    # 2) tema do #21 (já com modo escuro) → só theme-chart-cat-v1; format.ts já corrigido pelo agente → nada
+    agent_fmt = pf.FORMAT_V1.replace("total + campo(linha)", "total + Number(campo(linha))")
+    pid2 = new_project("Fix 21", {theme_fix.THEME_FILE: theme_fix.NEW_THEME, fmt: agent_fmt})
+    sync(api, pid2)
+    files2, _ = draft(pid2)
+    assert "--chart-cat-1" in files2[theme_fix.THEME_FILE] and files2[fmt] == agent_fmt
+    assert fix_acts(pid2) == [("theme-chart-cat-v1", True)]
+
+    # 3) personalizados → só aviso (uma mensagem), nada sobrescrito, nunca repete
+    custom_css = theme_fix.NEW_THEME.replace("--chart-2: #00a972;", "--chart-2: #123456;")
+    custom_fmt = pf.FORMAT_V1.replace("maximumFractionDigits: 0 });", "maximumFractionDigits: 2 });", 1)
+    pid3 = new_project("Fix Custom", {theme_fix.THEME_FILE: custom_css, fmt: custom_fmt})
+    _, v3 = draft(pid3)
+    sync(api, pid3)
+    sync(api, pid3)
+    files3, v3b = draft(pid3)
+    assert v3b == v3 and files3[theme_fix.THEME_FILE] == custom_css and files3[fmt] == custom_fmt
+    assert fix_acts(pid3) == [("format-numbers-v1", False), ("theme-chart-cat-v1", False)]
+    warn = [m["content"] for m in sys_msgs(pid3)]
+    assert len(warn) == 1 and warn[0].startswith("Aviso: não atualizamos automaticamente")
+
+    # 4) já atualizado (template novo) → nada
+    pid4 = new_project("Fix Novo", {theme_fix.THEME_FILE: pf.THEME_V2, fmt: pf.FORMAT_V2})
+    _, v4 = draft(pid4)
+    sync(api, pid4)
+    assert draft(pid4)[1] == v4 and fix_acts(pid4) == [] and sys_msgs(pid4) == []
+
+    # 5) fora do rascunho editável → espera
+    pid5 = new_project("Fix Revisao", {theme_fix.THEME_FILE: theme_fix.OLD_THEME})
+    with dbs.session_scope() as s:
+        s.get(Project, pid5).state = "in_tech_review"
+    _, v5 = draft(pid5)
+    sync(api, pid5)
+    assert draft(pid5)[1] == v5
+
+
+def test_platform_fixes_contract():
+    """A lista é contrato: ids estáveis, só caminhos graváveis pelo agente, conteúdo novo passa no run_checks."""
+    from vibe_studio.agent import checks
+    from vibe_studio.agent.paths import WRITABLE_CEILING
+    from vibe_studio.services import platform_fixes as pf
+
+    ids = [f.id for f in pf.FIXES]
+    assert ids == ["theme-chart-cat-v1", "theme-dark-mode-v1", "format-numbers-v1"] and len(set(ids)) == len(ids)
+    for f in pf.FIXES:
+        assert f.path.startswith(pf.ALLOWED_PREFIXES)
+        assert any(f.path.startswith(c.rstrip("*")) for c in WRITABLE_CEILING), f.path
+        assert f.already_ok(f.new) and not f.already_ok(f.old[0])  # o novo já está ok; o antigo não
+    probs = checks.run_checks({"client/src/theme.css": pf.THEME_V2.encode(), "client/src/lib/format.ts": pf.FORMAT_V2.encode()},
+                              set(), changed={"client/src/theme.css", "client/src/lib/format.ts"})
+    assert not [p for p in probs if not p.startswith("aviso")], probs

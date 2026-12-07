@@ -113,7 +113,6 @@ Situação na versão 1.0 (dezembro de 2026).
 | # | Problema | Contorno |
 |---|---|---|
 | Modo token (PAT) | A aprovação do negócio é só detectiva: quem tem escrita no repo pode mesclar `release/vN → main` sem ela | Use o GitHub App em produção, instalado numa organização |
-| `terraform/` do template | Diverge do pool de SPs da plataforma (cria um SP por repositório) | Não o aplique em repositórios criados pela plataforma |
 | Repositórios antigos | Projetos criados antes da atualização de governança do template mantêm os workflows antigos | Detectado e alertado pela plataforma ("Regras de proteção desatualizadas"). A atualização é feita pelo fluxo normal de release ([GUIA-DA-TI.md](GUIA-DA-TI.md#atualizar-as-regras-de-proteção-de-projetos-existentes)) |
 | UX-1 | `promotion-source` aparece vermelho no PR `feature → release` em alguns casos | Ignore: não bloqueia esse PR |
 | Residual (baixo) | Warehouse de staging/prod que a plataforma não consegue ver é aceito com aviso amarelo; se o ID estiver errado, o erro só aparece no deploy daquele ambiente | Confira o ID com a TI ao ver o aviso |

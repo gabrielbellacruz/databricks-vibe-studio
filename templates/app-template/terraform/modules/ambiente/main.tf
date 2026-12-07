@@ -9,6 +9,9 @@ resource "databricks_service_principal" "deploy" {
   count        = local.cria_sp ? 1 : 0
   provider     = databricks.account
   display_name = "vibe-${var.app_slug}-deploy-${var.ambiente}"
+  # destroy/remoção APAGA o SP na conta (e as federation policies dele). O padrão do provider de conta é só
+  # DESATIVAR (disable_as_user_deletion = true), o que deixa identidades órfãs na conta.
+  disable_as_user_deletion = false
 }
 
 # Acesso do SP ao workspace do ambiente (papel de usuário, sem admin).

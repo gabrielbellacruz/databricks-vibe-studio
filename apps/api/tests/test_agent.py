@@ -476,3 +476,167 @@ def test_simulated_routes_not_registered_outside_simulation(env, monkeypatch):
     assert not any("_simulated" in p for p in paths)
     with TestClient(app) as c:
         assert c.post("/api/_simulated-github/x/merge").status_code == 404
+
+
+
+OLD_THEME = b""":root {
+  --brand-primary: #16a34a;
+  --primary: var(--brand-primary);
+  --ring: var(--brand-primary);
+}
+"""
+NEW_THEME = b"""/* cores */
+:root {
+  --brand-primary: #16a34a;
+}
+:root,
+:root:not(.light),
+.dark {
+  --primary: var(--brand-primary);
+  --ring: var(--brand-primary);
+}
+"""
+
+
+def test_theme_mapping_must_cover_dark_mode():
+    """Bug das cores: no modo escuro o AppKit (':root:not(.light)') vence o ':root' do tema dos repos antigos."""
+    probs = checks.run_checks({checks.THEME_FILE: OLD_THEME}, set(), changed={checks.THEME_FILE})
+    assert checks.THEME_DARK_PROBLEM in probs
+    assert checks.THEME_DARK_PROBLEM not in checks.run_checks({checks.THEME_FILE: NEW_THEME}, set(),
+                                                             changed={checks.THEME_FILE})
+    # o seletor só num comentário não conta
+    commented = b"/* :root:not(.light) */\n" + OLD_THEME
+    assert checks.THEME_DARK_PROBLEM in checks.run_checks({checks.THEME_FILE: commented}, set(),
+                                                         changed={checks.THEME_FILE})
+    # repo antigo que não mexeu no tema: não incomoda o turn
+    assert checks.THEME_DARK_PROBLEM not in checks.run_checks({checks.THEME_FILE: OLD_THEME, "client/src/x.ts": b"x"},
+                                                             set(), changed={"client/src/x.ts"})
+
+
+def test_template_theme_passes_dark_mode_check():
+    tpl = Path(__file__).resolve().parents[3] / "templates/app-template/client/src/theme.css"
+    assert checks.THEME_DARK_PROBLEM not in checks.run_checks({checks.THEME_FILE: tpl.read_bytes()}, set(),
+                                                             changed={checks.THEME_FILE})
+
+
+
+CHART_TYPES = b"""declare module "@databricks/appkit-ui/react" {
+  interface QueryRegistry {
+    corridas_por_dia: {
+      name: "corridas_por_dia";
+      parameters: Record<string, never>;
+      result: Array<{
+        /** @sqlType DATE */
+        dia: string;
+        /** @sqlType STRING */
+        dia_formatado: string;
+        /** @sqlType INT */
+        total_corridas: number;
+      }>;
+    };
+  }
+}
+"""
+
+
+def test_chart_with_formatted_date_as_x_axis_is_flagged():
+    """Bug real (qa-e2e-01 v6): LineChart com xKey da data formatada em texto fica vazio no eixo de tempo."""
+    page = b"""<LineChart
+  queryKey="corridas_por_dia"
+  parameters={SEM_PARAMETROS}
+  xKey="dia_formatado"
+  yKey={['total_corridas']}
+/>"""
+    files = {"client/src/pages/Inicio.tsx": page, checks.TYPES_FILE: CHART_TYPES,
+             "config/queries/corridas_por_dia.obo.sql": b"SELECT 1"}
+    probs = checks.run_checks(files, set(), changed={"client/src/pages/Inicio.tsx"})
+    assert any('xKey="dia_formatado"' in p and 'use xKey="dia"' in p for p in probs), probs
+    files["client/src/pages/Inicio.tsx"] = page.replace(b'xKey="dia_formatado"', b'xKey="dia"')
+    assert not [p for p in checks.run_checks(files, set(), changed={"client/src/pages/Inicio.tsx"}) if "xKey" in p]
+    # categoria em texto sem coluna de data continua valendo (ex.: região)
+    assert checks.chart_problems("x.tsx", '<BarChart queryKey="q" xKey="regiao" />',
+                                 {"q": {"regiao": "STRING", "total": "INT"}}) == []
+
+
+
+@pytest.mark.parametrize("attr", [
+    'xKey="dia_formatado"', "xKey='dia_formatado'", 'xKey={"dia_formatado"}', "xKey={'dia_formatado'}",
+    "xKey={`dia_formatado`}", "xKey={ `dia_formatado` }",
+])
+def test_chart_xkey_literal_forms_are_checked(attr):  # adendo 14 do QA
+    types = {"corridas_por_dia": {"dia": "DATE", "dia_formatado": "STRING", "total": "INT"}}
+    probs = checks.chart_problems("p.tsx", f'<LineChart queryKey={{"corridas_por_dia"}} {attr} yKey={{["total"]}} />',
+                                  types)
+    assert len(probs) == 1 and 'use xKey="dia"' in probs[0], probs
+
+
+def test_chart_xkey_from_const_is_resolved_or_warned():
+    types = {"corridas_por_dia": {"dia": "DATE", "dia_formatado": "STRING", "total": "INT"}}
+    src = 'const EIXO = "dia_formatado";\n<LineChart queryKey="corridas_por_dia" xKey={EIXO} />'
+    probs = checks.chart_problems("p.tsx", src, types)
+    assert len(probs) == 1 and 'use xKey="dia"' in probs[0]
+    ok = 'const EIXO: string = `dia`;\n<LineChart queryKey="corridas_por_dia" xKey={EIXO} />'
+    assert checks.chart_problems("p.tsx", ok, types) == []
+    for dyn in ('xKey={props.eixo}', 'xKey={`dia_${sufixo}`}', 'xKey={eixo()}'):  # expressão não resolvível → aviso
+        probs = checks.chart_problems("p.tsx", f'<LineChart queryKey="corridas_por_dia" {dyn} />', types)
+        assert len(probs) == 1 and probs[0].startswith("aviso (não bloqueia)"), (dyn, probs)
+    unresolved = 'function P({ eixo }) { return <LineChart queryKey="corridas_por_dia" xKey={eixo} />; }'
+    probs = checks.chart_problems("p.tsx", unresolved, types)
+    assert len(probs) == 1 and probs[0].startswith("aviso (não bloqueia)")
+    # sem coluna de data na consulta, variável não gera aviso (não há o que conferir)
+    assert checks.chart_problems("p.tsx", unresolved.replace("corridas_por_dia", "q"),
+                                 {"q": {"regiao": "STRING", "total": "INT"}}) == []
+
+
+
+def test_chart_tag_with_arrow_function_attribute_is_parsed():
+    types = {"corridas_por_dia": {"dia": "DATE", "dia_formatado": "STRING", "total": "INT"}}
+    src = ('<LineChart queryKey="corridas_por_dia" valueFormatter={(v) => formatarNumero(Number(v))}\n'
+           '  xKey="dia_formatado" yKey={["total"]} />')
+    assert len(checks.chart_problems("p.tsx", src, types)) == 1
+
+
+
+NUM = {"receita", "despesas", "total_corridas"}
+
+
+@pytest.mark.parametrize("src,expected", [
+    # bloqueia (certeza: reduce com 0 inicial)
+    ("return linhas.reduce((total, linha) => total + campo(linha), 0);", "block"),  # template publicado
+    ("const t = data.reduce((acc, l) => acc + l.receita, 0);", "block"),
+    ("const t = data.reduce((acc: number, l) => acc + l['receita'], 0);", "block"),
+    ("const t = data.reduce((acc, l) => { return acc + l.receita; }, 0);", "block"),  # (a) corpo com chaves
+    ("const t = data.reduce(function (acc, l) { return acc + l.receita }, 0);", "block"),  # (b) function
+    ("const t = data.reduce((acc, l) => l.receita + acc, 0);", "block"),  # (c) ordem invertida
+    # aviso (fora de reduce com inicial numérico: forEach, for…of, '+=', expressão solta)
+    ("let t = 0; for (const l of linhas) t += l.receita;", "warn"),  # (d)
+    ("let t = 0; linhas.forEach((l) => { t += l.receita });", "warn"),  # (e)
+    ("const m = l.receita + l.despesas;", "warn"),
+    # aviso (tipo incerto)
+    ("let t = 0; for (const l of linhas) t += l.qualquer;", "warn"),
+    ("const t = data.reduce((acc, l) => acc + l.valor);", "warn"),
+    # nada
+    ("return linhas.reduce((total, linha) => total + Number(campo(linha)), 0);", None),
+    ("return linhas.reduce((total, linha) => total + paraNumero(campo(linha)), 0);", None),
+    ("const t = data.reduce((acc, l) => acc + parseFloat(l.receita), 0);", None),
+    ("const t = data.reduce((acc, l) => acc + +l.receita, 0);", None),  # + unário
+    ("const t = valores.reduce((a, b) => a + b, 0);", None),
+    ('const s = partes.reduce((acc, p) => acc + p.nome + ", ", "");', None),  # (f) texto: sem falso positivo
+    ("const s = `${l.nome} - ${l.cidade}`;", None),
+    ("const n = itens.length + 1;", None),
+])
+def test_sum_without_number_conversion(src, expected):
+    probs = checks.sum_problems("client/src/lib/format.ts", src, NUM)
+    if expected is None:
+        assert probs == [], probs
+    else:
+        assert len(probs) >= 1 and all(("aviso (não bloqueia)" in p) == (expected == "warn") for p in probs), probs
+        assert "Use Number(" in probs[0]
+
+
+def test_sum_check_runs_only_on_changed_client_files():
+    bad = b"export const s = (l: any[]) => l.reduce((t, x) => t + x.v, 0);"  # reduce com 0: bloqueia
+    assert any("Use Number(" in p for p in checks.run_checks({"client/src/lib/format.ts": bad}, set(),
+                                                           changed={"client/src/lib/format.ts"}))
+    assert not any("Use Number(" in p for p in checks.run_checks({"client/src/lib/format.ts": bad, "client/src/x.ts": b"x"},
+                                                               set(), changed={"client/src/x.ts"}))

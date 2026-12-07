@@ -40,3 +40,15 @@
    Evolução documentada (não na v1): modo por owner com sub OIDC customizado, só para org dedicada.
 
 Atualizar a plataforma: repita o passo 5 (idempotente).
+
+## Desinstalar (SPs de deploy)
+
+`terraform destroy` em `infra/terraform` **apaga na conta** os SPs do pool (e as federation policies publicadas por
+`publicar-credencial.sh`), porque o recurso usa `disable_as_user_deletion = false`; o padrão do provider de conta
+seria só desativar. O SP da plataforma (`platform_app_sp_application_id`) é lido por `data` e **não** é apagado: ele
+some com `databricks apps delete` do app da plataforma. Atenção: `databricks service-principals delete` no
+**workspace** só tira o SP do workspace; a identidade (e qualquer segredo OAuth) continua ativa na conta. Confira
+sempre na conta: `databricks account service-principals list --filter 'displayName co "vibe-<installation_id>-deploy"'` → `[]`.
+O `destroy` usa o valor gravado no state: em instalação feita antes desta mudança, rode `terraform apply` uma vez
+(atualiza só o state, sem mexer nos SPs) **antes** do `destroy`. Se uma instalação antiga já rodou `destroy`, os SPs ficaram **desativados**: apague-os com
+`databricks account service-principals delete <id>`.

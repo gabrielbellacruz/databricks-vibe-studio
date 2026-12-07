@@ -134,8 +134,8 @@ toque esses arquivos, inclusive os da TI. Nesse modo, mudanças de governança e
 repositório desligue temporariamente `PROTECTED_PATHS_ENFORCE`, o que fica registrado no GitHub. É mais
 um motivo para usar 1 revisão em produção.
 
-**Não rode o `terraform/` do repositório de um app** criado pela plataforma: na v1 ele diverge do pool de SPs de
-deploy e cria recursos duplicados (veja [CONFIGURACAO.md](CONFIGURACAO.md#2-repositório-template)).
+**Não rode o `terraform/` do repositório de um app** criado pela plataforma: ele é só para apps usados sem a
+plataforma e duplicaria as federation policies do pool (veja [CONFIGURACAO.md](CONFIGURACAO.md#2-repositório-template)).
 
 Para mudar o padrão de **todos os apps novos**, altere o [repositório template](CONFIGURACAO.md#2-repositório-template).
 
@@ -157,6 +157,46 @@ Se não houver um ciclo aberto, peça ao maker para enviar uma versão para revi
 
 A plataforma detecta quando algum desses arquivos do repositório difere do template e mostra no projeto o
 aviso **"Regras de proteção desatualizadas — peça à TI para atualizar pelo fluxo normal"**.
+
+## Correções automáticas em projetos existentes
+
+Quando o modelo padrão recebe uma correção em arquivos que o assistente também pode editar (`client/src/**`,
+`server/**`, `config/queries/**`), a plataforma leva essa correção aos projetos já criados. Ela **não** vai direto ao
+GitHub: entra no rascunho do projeto e segue o fluxo normal (prévia → enviar para revisão → PR → revisão da TI).
+Arquivos protegidos (workflows, Terraform etc.) continuam no fluxo da TI
+([acima](#atualizar-as-regras-de-proteção-de-projetos-existentes)).
+
+**Como funciona**
+
+- A plataforma verifica cada projeto a cada 10 minutos, só quando ele está em **Construir** (ou com ajustes pedidos
+  pela TI) e sem o assistente trabalhando nem publicação em andamento. Projetos em revisão ou no ar recebem a
+  correção quando voltarem a construir.
+- Todas as correções pendentes de um projeto entram numa **única versão** do rascunho, com uma mensagem no chat
+  e o link "Versão N · ver mudanças".
+- A correção só é aplicada se o arquivo ainda tiver a estrutura do modelo antigo. A cor principal do app
+  (`--brand-primary`) é preservada.
+- **Arquivo já correto:** nada acontece. **Arquivo personalizado de outro jeito:** a plataforma não sobrescreve. Ela
+  só deixa um aviso no chat, com a frase para pedir ao assistente.
+- Cada correção roda uma vez por projeto e fica na linha do tempo.
+
+**Correções da v1**
+
+| Correção | Arquivo | O que muda | Se o arquivo foi personalizado, o aviso pede ao assistente |
+|---|---|---|---|
+| `theme-chart-cat-v1` | `client/src/theme.css` | "Os gráficos passam a usar a cor principal do app, e a cor também aparece no modo escuro." Inclui a correção do modo escuro abaixo, numa versão só | "faça os gráficos usarem a cor principal" |
+| `theme-dark-mode-v1` | `client/src/theme.css` | "A cor principal do app passa a aparecer também no modo escuro." Só roda sozinha em projetos que já tinham recebido parte da correção do tema | "ajuste o tema para a cor funcionar no modo escuro" |
+| `format-numbers-v1` | `client/src/lib/format.ts` | "Os indicadores somam os números corretamente (antes, valores como a Receita podiam aparecer como um número gigante)." | "confira se as somas dos indicadores convertem os valores para número" |
+
+**O que o usuário vê no chat**
+
+- Correção aplicada: "Atualizamos o app com correções do modelo padrão:", uma linha por correção e "Veja as
+  mudanças na versão e confira a prévia. Elas entram na próxima publicação, como qualquer outra."
+- Arquivo personalizado: "Aviso: não atualizamos automaticamente …", com o arquivo e a frase para o assistente.
+- Projetos que receberam a primeira correção de tema em versões anteriores podem mostrar a mensagem antiga
+  "Atualizamos as cores do tema para funcionar no modo escuro…".
+
+**Na revisão técnica**, a versão da correção aparece como "Vibe Studio" no histórico e o PR mostra o diff do arquivo
+como qualquer outra mudança. Não há ação especial da TI.
 
 ## Dependências e Dependabot
 

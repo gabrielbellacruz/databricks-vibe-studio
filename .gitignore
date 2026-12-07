@@ -24,3 +24,6 @@ infra/terraform/terraform.tfvars
 .scratch/
 *.db-shm
 *.db-wal
+
+# Spikes internos (fora da distribuição pública)
+/spikes/
